@@ -1,0 +1,5 @@
+{
+    "python.analysis.extraPaths": [
+        "./src/Grounded_SAM_2"
+    ]
+}
