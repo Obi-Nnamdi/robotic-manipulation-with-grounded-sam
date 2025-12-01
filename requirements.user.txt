@@ -1,0 +1,10 @@
+# Run with ".venv/bin/pip install -U -r requirements.user.txt".
+ipykernel
+torch
+torchvision
+torchaudio
+opencv-python
+# More specfically needed
+supervision
+transformers
+pycocotools
