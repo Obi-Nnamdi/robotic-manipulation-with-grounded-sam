@@ -125,10 +125,11 @@ def create_grounded_SAM_model(
 
 def run_grounded_model_on_image(
     *, grounded_sam_context: GroundedSAMContext, image: Image.Image, text_prompt: str
-) -> GroundedSAMResults:
+) -> GroundedSAMResults | None:
     """
     Run the Grounding Dino Model on an image.
     VERY important: text queries need to be **lowercased** + end with a **dot**.
+    Returns None if GroundedSAM couldn't find anything for the image.
     """
 
     # Unroll our context object
@@ -171,7 +172,11 @@ def run_grounded_model_on_image(
     """
 
     # get the box prompt for SAM 2
-    input_boxes = results[0]["boxes"].cpu().numpy()
+    input_boxes: np.ndarray = results[0]["boxes"].cpu().numpy()
+
+    if input_boxes.size == 0:
+        # Grounding model couldn't find anything.
+        return None
 
     masks, scores, logits = sam2_predictor.predict(
         point_coords=None,
@@ -181,6 +186,26 @@ def run_grounded_model_on_image(
     )
 
     return GroundedSAMResults(masks, scores, logits, input_boxes, results, image)
+
+
+def run_grounded_model_for_each_image(
+    *,
+    grounded_sam_context: GroundedSAMContext,
+    images: list[Image.Image],
+    text_prompt: str,
+) -> list[GroundedSAMResults | None]:
+    """
+    Returns None if GroundedSAM couldn't find anything for the image.
+    """
+
+    return [
+        run_grounded_model_on_image(
+            grounded_sam_context=grounded_sam_context,
+            image=image,
+            text_prompt=text_prompt,
+        )
+        for image in images
+    ]
 
 
 def run_grounded_model_on_batch_images(
@@ -359,7 +384,7 @@ if __name__ == "__main__":
 
     image = Image.open("./media/camera3_rgb_image.jpeg")
     image2 = Image.open("./media/camera2_rgb_image.jpeg")
-    text_prompt = "mustard."
+    text_prompt = "meat can."
     output_dir = Path("media/grounded_sam2_demo")
 
     # results = run_grounded_model_on_image(
@@ -367,12 +392,23 @@ if __name__ == "__main__":
     #     image=image,
     #     text_prompt=text_prompt,
     # )
-    results = run_grounded_model_on_batch_images(
+    # results = run_grounded_model_on_batch_images(
+    #     grounded_sam_context=context,
+    #     images=[image, image2],
+    #     text_prompt=text_prompt,
+    # )
+    results = run_grounded_model_for_each_image(
         grounded_sam_context=context,
         images=[image, image2],
         text_prompt=text_prompt,
     )
 
+    print(f"{results[0] = }")
+
+    for result in results:
+        if result is not None:
+            visualize_grounded_sam_results_single_image(result, output_dir=output_dir)
+
     print("Visualizing Output")
     # visualize_grounded_sam_results_single_image(results, output_dir=output_dir)
-    visualize_grounded_sam_results_batch_images(results, output_dir=output_dir)
+    # visualize_grounded_sam_results_batch_images(results, output_dir=output_dir)
