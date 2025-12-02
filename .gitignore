@@ -2,6 +2,6 @@
 .DS_Store
 src/media
 src/assets
-
+src/__pycache__
 # One-off files
 src/5_plan_place_initials.ipynb
