@@ -22,6 +22,8 @@ def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth
     In the mask, 1s mean a point is kept and 0 means it's thrown away.
     Referenced from https://github.com/RobotLocomotion/drake/blob/master/perception/depth_image_to_point_cloud.cc.
 
+    Mask should be (w, h)
+
     **NOTE**: This function also automatically removes points with *invalid depths*, meaning no NaN or inf point values will exist.
     """
 
@@ -35,7 +37,7 @@ def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth
     fy_inv = 1 / camera_info.focal_y()
 
     scale = 1 # Copying over drake functionality, not exposed tho
-    
+
     # TODO: Use this constants to prevent bad depth estimations?
     # Can "auto-mask" these values from depth with a logical array and or it to make things easier
     kTooClose = 0
@@ -52,10 +54,10 @@ def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth
     v_factors = np.arange(height) # y values
 
     all_u, all_v = np.meshgrid(u_factors, v_factors) # (h, w)
-    
+
     all_u = all_u.ravel()
     all_v = all_v.ravel() # (w x h, )
-    
+
     # Mask out the u-v (xy) values.
     uv_mask = mask[all_v, all_u].astype('bool') # (w x h, ) 
 
@@ -67,7 +69,6 @@ def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth
 
     u_cx = u_masked - cx # (masked(w x h), )
     v_cy = v_masked - cy
-
 
     # Use the same masks for depths
     masked_depths = depths[full_mask]
@@ -82,4 +83,3 @@ def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth
     output.mutable_xyzs()[:] = X_WC @ camera_space_coords
 
     return output
-

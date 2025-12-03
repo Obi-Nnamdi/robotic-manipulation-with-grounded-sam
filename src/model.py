@@ -330,7 +330,8 @@ def visualize_grounded_sam_results_single_image(
             annotated_frame,
         )
 
-    return annotated_frame
+    # Convert back to RGB from BGR
+    return np.flip(annotated_frame, axis=2)
 
 
 def visualize_grounded_sam_results_batch_images(
