@@ -87,6 +87,10 @@ def compute_grasp_from_points(
     R_OG[:, 1] = y_axis_G
     R_OG[:, 2] = z_axis_G
 
+    # Newly-added: Fixing "squashed" rotation matrices that result for some reason (bad determinant)
+    if np.linalg.det(R_OG) < 0.99 or np.linalg.det(R_OG) > 1.01:
+        return None
+
     R_OG = RotationMatrix(R_OG)
 
     # TODO: define p_OG_O by computing the median of the two colinear points.
@@ -95,7 +99,7 @@ def compute_grasp_from_points(
     # TODO: define the transform X_OG, then add an offset of -0.1m in the y-axis to account for finger length
     # return the resulting transform
     X_OG = RigidTransform(R_OG, p_OG_O)
-    
+
     # Offset
     offset = [0, -0.1, 0]
     X_GGoff = RigidTransform(offset)
@@ -141,33 +145,48 @@ def get_filtered_grasps(
         Points too close together are "false positives", that appear due to the numerics of the ray casting.
     (3) Collision:
     """
+    print(f"{len(candidate_list) = }")
+    non_antipodal_counter = 0
+    distance_condition_counter = 0
+    candidate_grasp_counter = 0
+    collision_counter = 0
     filtered_candidates = []
     for candidate in candidate_list:
         # TODO: compute the dot product of the normals.
         # If the points are roughly antipodal, their dot product will be less than the antipodal_thresh.
         sample_loc, other_sample_loc, sample_normal, other_sample_normal = candidate
         if not (sample_normal.dot(other_sample_normal) < antipodal_thresh):
+            non_antipodal_counter += 1
             continue        
 
         # TODO: compute the distance between the point pairs. check that it is between
         # max_pt_dist and min_pt_dist.
         distance_condition = min_pt_dist <= np.linalg.norm(sample_loc - other_sample_loc) <= max_pt_dist
         if not distance_condition:
+            distance_condition_counter += 1
             continue
 
         # TODO: compute the grasp corresponding to the candidate list
         # if the grasp computation fails (returns None), then `continue` to the next candidate
         candidate_grasp = compute_grasp_from_points(candidate)
         if candidate_grasp is None:
+            candidate_grasp_counter += 1
             continue
 
         # TODO: map the grasp to the world frame and check if it is collision free.
+        # TODO: Actually do this
         X_WG = X_WO @ candidate_grasp
         if not check_collision_free(X_WG):
+            collision_counter += 1
             continue
 
         # TODO: If a candidate passes all three checks, add the grasp in world-frame to `filtered_candidates`
         filtered_candidates.append(X_WG)
+
+    print(f"{distance_condition_counter = }")
+    print(f"{non_antipodal_counter = }")
+    print(f"{candidate_grasp_counter = }")
+    print(f"{collision_counter = }")
     return filtered_candidates
 
 def sample_grasp(
@@ -178,7 +197,7 @@ def sample_grasp(
         colinear_pts,
         antipodal_thresh=-0.95,
         z_axis_thresh=0.8,
-        max_pt_dist=0.04,
+        max_pt_dist=0.08,
         min_pt_dist=0.005,
         X_WO=X_WO,
     )
