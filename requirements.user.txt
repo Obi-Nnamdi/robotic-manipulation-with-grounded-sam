@@ -8,3 +8,5 @@ opencv-python
 supervision
 transformers
 pycocotools
+
+trimesh[easy]
