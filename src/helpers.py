@@ -10,9 +10,12 @@ from pydrake.all import (
     ImageRgba8U,
     CameraInfo,
     ImageDepth32F,
+    Context,
+    MultibodyPlant,
 )
 
 import numpy as np
+import trimesh
 
 # REALLY need to make sure that I get this implementation right as
 # it underlies everything else I do. Basically copying from Drake ngl.
@@ -83,3 +86,34 @@ def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth
     output.mutable_xyzs()[:] = X_WC @ camera_space_coords
 
     return output
+
+
+def convert_drake_pc_to_trimesh_pc(drake_pc: PointCloud) -> trimesh.PointCloud:
+    """
+    Only transfers vertex data, no colors.
+    """
+    trimesh_pc = trimesh.PointCloud(drake_pc.mutable_xyzs().T)
+    return trimesh_pc
+
+
+def SetStationConfiguration(
+    q_iiwa: tuple,
+    gripper_setpoint: float,
+    context_plant: Context,
+    plant: MultibodyPlant,
+) -> None:
+    """
+    :param q_iiwa: (7,) tuple, joint angle of robots in radian.
+    :param gripper_setpoint: float, gripper opening distance in meters.
+    :return:
+    """
+    plant.SetPositions(
+        context_plant,
+        plant.GetModelInstanceByName("iiwa"),
+        q_iiwa,
+    )
+    plant.SetPositions(
+        context_plant,
+        plant.GetModelInstanceByName("wsg"),
+        [-gripper_setpoint / 2, gripper_setpoint / 2],
+    )
