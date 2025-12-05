@@ -34,16 +34,19 @@ from pydrake.all import (
 )
 from pydrake.planning import GcsTrajectoryOptimization
 
+
 # Using GCS.
 def solve_IK(
     plant: MultibodyPlant,
     plant_context: Context,
-    goal_pos: List,
+    X_WG_target: RigidTransform,
     ee_frame: RigidBodyFrame,
     q_initial: np.ndarray,
+    theta_bound: float = 0.01 * np.pi,
 ) -> np.ndarray | None:
-    world_frame = plant.world_frame()
-    gripper_frame = plant.GetFrameByName("body")
+    """
+    Version of IK for GCS.
+    """
 
     ik = InverseKinematics(plant, plant_context)
     # TODO: add a minimum distance we must keep from all geometries in our environment
@@ -52,11 +55,21 @@ def solve_IK(
     # and an influence_distance_offset of 0.01
     ik.AddMinimumDistanceLowerBoundConstraint(0.001, influence_distance_offset=0.01)
 
-
+    goal_pos = X_WG_target.translation()
     # Constrain our end effector (the gripper) to be at the goal position
     ik.AddPositionConstraint(
-        ee_frame, [0, 0.1, 0], plant.world_frame(), goal_pos, goal_pos
+        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos, goal_pos
     )
+
+    # Constrain rotation
+    ik.AddOrientationConstraint(
+        ee_frame,
+        RotationMatrix(),
+        plant.world_frame(),
+        X_WG_target.rotation(),
+        theta_bound,
+    )
+
     #  TODO: get the joint space variables
     q_vars = ik.q()[:7]
 
@@ -67,7 +80,6 @@ def solve_IK(
     # between your initial joint locations and your joint variables
     # Hint: use AddQuadraticErrorCost
     prog.AddQuadraticErrorCost(1.0, q_initial, q_vars)
-
 
     # TODO: set an initial guess for your IK solve to your initial position
     prog.SetInitialGuess(q_vars, q_initial)
@@ -186,3 +198,13 @@ def AnimateIris(
             break
 
     meshcat.DeleteButton("Stop Animation")
+
+
+def show_gcs_graph(graph_of_convex_sets: GraphOfConvexSets) -> None:
+    display(
+        SVG(
+            pydot.graph_from_dot_data(graph_of_convex_sets.GetGraphvizString())[
+                0
+            ].create_svg()
+        )
+    )

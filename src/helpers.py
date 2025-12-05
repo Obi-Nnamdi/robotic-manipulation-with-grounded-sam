@@ -127,7 +127,7 @@ def SetStationConfiguration(
     )
     plant.SetPositions(
         context_plant,
-        plant.GetModelInstanceByName("wsg"),
+        plant.GetModelInstanceByName("gripper"),
         [-gripper_setpoint / 2, gripper_setpoint / 2],
     )
 
