@@ -132,6 +132,7 @@ def SetStationConfiguration(
 def create_living_room_scene(
     meshcat: Meshcat | None = None,
     parser_prefinalize_callback=None,
+    add_point_clouds: bool = True,
 ) -> tuple[DiagramBuilder, RobotDiagram]:
     """
     Living Room Scene with Point Clouds, meshcat, and outputs.
@@ -149,15 +150,17 @@ def create_living_room_scene(
     builder = DiagramBuilder()
     builder.AddSystem(station)
 
-    # Add point clouds to the diagram and expose them as outputs
-    to_point_cloud = AddPointClouds(
-        scenario=scenario, station=station, builder=builder, meshcat=meshcat
-    )
-
-    for camera_name in to_point_cloud:
-        builder.ExportOutput(
-            to_point_cloud[camera_name].get_output_port(), f"{camera_name}_point_cloud"
+    if add_point_clouds:
+        # Add point clouds to the diagram and expose them as outputs
+        to_point_cloud = AddPointClouds(
+            scenario=scenario, station=station, builder=builder, meshcat=meshcat
         )
+
+        for camera_name in to_point_cloud:
+            builder.ExportOutput(
+                to_point_cloud[camera_name].get_output_port(),
+                f"{camera_name}_point_cloud",
+            )
 
     assert isinstance(station, RobotDiagram)
     return builder, station
@@ -171,7 +174,9 @@ def create_welded_living_room_scene(
         weld_all_free_objects_to_world(plant)
 
     return create_living_room_scene(
-        meshcat=meshcat, parser_prefinalize_callback=_parser_callback
+        meshcat=meshcat,
+        parser_prefinalize_callback=_parser_callback,
+        add_point_clouds=False,
     )
 
 

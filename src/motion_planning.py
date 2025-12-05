@@ -1,5 +1,6 @@
 from typing import List
 
+import time
 import numpy as np
 import pydot
 from IPython.display import SVG, display
@@ -16,6 +17,7 @@ from pydrake.all import (
     InverseKinematics,
     IrisInConfigurationSpace,
     IrisOptions,
+    Meshcat,
     LoadIrisRegionsYamlFile,
     MathematicalProgram,
     MultibodyPlant,
@@ -125,3 +127,62 @@ def solve_ik_for_pose(
         raise RuntimeError("IK did not succeed")
 
     return tuple(result.GetSolution(q_vars))
+
+
+def AnimateIris(
+    root_diagram: Diagram,
+    root_context: Context,
+    plant: MultibodyPlant,
+    region: HPolyhedron,
+    speed: float,
+    meshcat: Meshcat,
+    running_as_notebook: bool = True,
+) -> None:
+    """
+    A simple hit-and-run-style idea for visualizing the IRIS regions:
+    1. Start at the center. Pick a random direction and run to the boundary.
+    2. Pick a new random direction; project it onto the current boundary, and run along
+       it. Repeat
+    """
+
+    plant_context = plant.GetMyContextFromRoot(root_context)
+
+    q = region.ChebyshevCenter()
+    plant.SetPositions(plant_context, q)
+    root_diagram.ForcedPublish(root_context)
+
+    print("Press the 'Stop Animation' button in Meshcat to continue.")
+    meshcat.AddButton("Stop Animation", "Escape")
+
+    rng = np.random.default_rng()
+    nq = plant.num_positions()
+    prog = MathematicalProgram()
+    qvar = prog.NewContinuousVariables(nq, "q")
+    prog.AddLinearConstraint(region.A(), 0 * region.b() - np.inf, region.b(), qvar)
+    cost = prog.AddLinearCost(np.ones((nq, 1)), qvar)
+
+    while meshcat.GetButtonClicks("Stop Animation") < 1:
+        direction = rng.standard_normal(nq)
+        cost.evaluator().UpdateCoefficients(direction)
+
+        result = Solve(prog)
+        assert result.is_success()
+
+        q_next = result.GetSolution(qvar)
+
+        # Animate between q and q_next (at speed):
+        # TODO: normalize step size to speed... e.g. something like
+        # 20 * np.linalg.norm(q_next - q) / speed
+        for t in np.append(np.arange(0, 1, 0.05), 1):
+            qs = t * q_next + (1 - t) * q
+            plant.SetPositions(plant_context, qs)
+            root_diagram.ForcedPublish(root_context)
+            if running_as_notebook:
+                time.sleep(0.05)
+
+        q = q_next
+
+        if not running_as_notebook:
+            break
+
+    meshcat.DeleteButton("Stop Animation")
