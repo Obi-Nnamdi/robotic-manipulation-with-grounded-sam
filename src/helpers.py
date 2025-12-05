@@ -15,6 +15,7 @@ from pydrake.all import (
     Meshcat,
     Parser,
     QuaternionFloatingJoint,
+    PrismaticJoint,
 )
 
 from manipulation.station import (
@@ -23,6 +24,8 @@ from manipulation.station import (
     AddPointClouds,
     AppendDirectives,
 )
+
+from manipulation.scenarios import AddWsg
 
 import numpy as np
 import trimesh
@@ -133,19 +136,36 @@ def create_living_room_scene(
     meshcat: Meshcat | None = None,
     parser_prefinalize_callback=None,
     add_point_clouds: bool = True,
+    weld_gripper: bool = False,
 ) -> tuple[DiagramBuilder, RobotDiagram]:
     """
     Living Room Scene with Point Clouds, meshcat, and outputs.
     """
     # scenario_filename="scenarios/living_room_scene.yaml"
     scenario_filename = "scenarios/living_room_scene_local_paths.yaml"
-    scenario = LoadScenario(filename=scenario_filename)
-    AppendDirectives(scenario, data="")
+
+    with open(scenario_filename, "r") as f:
+        scenario_data = f.read()
+        # If we're not welding the gripper, add a schunk wsg controller to our scenario data.
+        if not weld_gripper:
+            scenario_data += "\n    gripper: !SchunkWsgDriver {}"
+
+    # Read our initial schenario (still minus gripper body)
+    scenario = LoadScenario(data=scenario_data)
+
+    # Change what type of gripper we add based on whether or not it's welded.
+    def _prefinalize_callback(parser: Parser):
+        iiwa_model_instance = parser.plant().GetModelInstanceByName("iiwa")
+        AddWsg(parser.plant(), iiwa_model_instance, welded=weld_gripper, sphere=False)
+
+        # Call our passed in callback
+        if parser_prefinalize_callback:
+            parser_prefinalize_callback(parser)
 
     station = MakeHardwareStation(
         scenario,
         meshcat=meshcat,
-        parser_prefinalize_callback=parser_prefinalize_callback,
+        parser_prefinalize_callback=_prefinalize_callback,
     )
     builder = DiagramBuilder()
     builder.AddSystem(station)
@@ -177,6 +197,7 @@ def create_welded_living_room_scene(
         meshcat=meshcat,
         parser_prefinalize_callback=_parser_callback,
         add_point_clouds=False,
+        weld_gripper=True,
     )
 
 
@@ -225,7 +246,6 @@ def weld_selected_objects_to_world(
             plant.RemoveJoint(joint)
 
             plant.WeldFrames(parent_frame, child_frame, joint_default_pose)
-
 
 def weld_all_free_objects_to_world(plant: MultibodyPlant) -> None:
     """
