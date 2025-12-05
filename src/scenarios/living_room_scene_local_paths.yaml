@@ -5,6 +5,18 @@
 # SDF Documentation: http://sdformat.org/spec?ver=1.12&elem=sdf
 # Some drake documentation on parsing YAML Files: https://drake.mit.edu/pydrake/pydrake.multibody.parsing.html#module-pydrake.multibody.parsing
 directives:
+
+# Why am I doing this? It's to get around an issue that happens because quaternion_floating joints
+# for non-welded free-body objects aren't created until the "finalize" function is created,
+# (i.e. they have their default_free_body_pose depend on just "world")
+# and by then it's too late to edit them while building.
+- add_frame:
+    name: world_origin
+    X_PF:
+        base_frame: world
+        rotation: !Rpy { deg: [0, 0, 0]}
+        translation: [0, 0, 0]
+
 - add_model:
     name: iiwa
     file: package://drake_models/iiwa_description/sdf/iiwa7_no_collision.sdf
@@ -71,6 +83,8 @@ directives:
         base_link_meat:
             translation: [0.30, 0.6, 0.29]
             rotation: !Rpy { deg: [-90, 0, 180]}
+            base_frame: world_origin
+
 
 - add_model:
     # Non-convex bell pepper
@@ -80,7 +94,7 @@ directives:
         yellow_bell_pepper_no_stem:
             translation: [0.10, 0.6, 0.29]
             rotation: !Rpy { deg: [-90, 0, 180]}
-
+            base_frame: world_origin
 
 # Shelves
 - add_model:
@@ -97,12 +111,11 @@ directives:
 - add_model:
     name: cheez_it
     file: package://manipulation/hydro/003_cracker_box.sdf
-- add_weld:
-    parent: shelves::shelves_body
-    child: cheez_it::base_link_cracker
-    X_PC:
-        translation: [0.05, -0.18, 0.245]
-        rotation: !Rpy { deg: [-90, 0, 0] }
+    default_free_body_pose:
+        base_link_cracker:
+            translation: [0.05, -0.18, 0.245]
+            rotation: !Rpy { deg: [-90, 0, 0] }
+            base_frame: shelves::shelves_body
 
 - add_model:
     name: sugar_box
@@ -115,64 +128,49 @@ directives:
             base_frame: shelves::shelves_body
 
 - add_model:
-    name: bin
-    file: package://drake_models/manipulation_station/bin.sdf
-- add_weld:
-    parent: world
-    child: bin::bin_base
-    X_PC:
-        translation: [0.3, -0.6, 0]
-        rotation: !Rpy {deg: [0, 0, 90]}
-
-- add_model:
     name: soup_can
     file: package://manipulation/hydro/005_tomato_soup_can.sdf
-- add_weld:
-    parent: shelves::shelves_body
-    child: soup_can::base_link_soup
-    X_PC:
-        translation: [0.1, -0.17, -0.072]
-        rotation: !Rpy { deg: [-90, 0, -90] }
+    default_free_body_pose:
+        base_link_soup:
+            translation: [0.1, -0.17, -0.072]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            base_frame: shelves::shelves_body
 
 - add_model:
     name: soup_can2
     file: package://manipulation/hydro/005_tomato_soup_can.sdf
-- add_weld:
-    parent: shelves::shelves_body
-    child: soup_can2::base_link_soup
-    X_PC:
-        translation: [0.1, -0.17, 0.03]
-        rotation: !Rpy { deg: [-90, 0, -90] }
+    default_free_body_pose:
+        base_link_soup:
+            translation: [0.1, -0.17, 0.03]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            base_frame: shelves::shelves_body
 
 - add_model:
     name: gelatin_box
     file: package://manipulation/hydro/009_gelatin_box.sdf
-- add_weld:
-    parent: shelves::shelves_body
-    child: gelatin_box::base_link_gelatin
-    X_PC:
-        translation: [0.1, 0.02, -0.087]
-        rotation: !Rpy { deg: [-90, 0, -90] }
+    default_free_body_pose:
+        base_link_gelatin:
+            translation: [0.1, 0.02, -0.087]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            base_frame: shelves::shelves_body
 
 - add_model:
     name: gelatin_box2
     file: package://manipulation/hydro/009_gelatin_box.sdf
-- add_weld:
-    parent: shelves::shelves_body
-    child: gelatin_box2::base_link_gelatin
-    X_PC:
-        translation: [0.03, -0.01, -0.087]
-        rotation: !Rpy { deg: [-90, 0, -90] }
+    default_free_body_pose:
+        base_link_gelatin:
+            translation: [0.03, -0.01, -0.087]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            base_frame: shelves::shelves_body
 
 - add_model:
     name: mustard
     file: package://manipulation/hydro/006_mustard_bottle.sdf
-- add_weld:
-    parent: stand::stand_body
-    child: mustard::base_link_mustard
-    X_PC:
-        translation: [-0.068, 0.1, 0.263]
-        rotation: !Rpy { deg: [0, 0, 0] }
+    default_free_body_pose:
+        base_link_mustard:
+            translation: [-0.068, 0.1, 0.263]
+            rotation: !Rpy { deg: [0, 0, 0] }
+            base_frame: stand::stand_body
 
 # Letter placed in the scene (free body pose)
 - add_model:
@@ -183,6 +181,19 @@ directives:
             # translation: [0.52, -0.05, 0.26]
             translation: [0.62, 0.52, 0.26]
             rotation: !Rpy { deg: [0, 0, 180] }
+            base_frame: world_origin
+
+
+# BINS:
+- add_model:
+    name: bin
+    file: package://drake_models/manipulation_station/bin.sdf
+- add_weld:
+    parent: world
+    child: bin::bin_base
+    X_PC:
+        translation: [0.3, -0.6, 0]
+        rotation: !Rpy {deg: [0, 0, 90]}
 
 ###### CAMERAS #######
 

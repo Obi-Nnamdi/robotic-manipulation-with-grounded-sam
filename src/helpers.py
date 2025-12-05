@@ -12,6 +12,16 @@ from pydrake.all import (
     ImageDepth32F,
     Context,
     MultibodyPlant,
+    Meshcat,
+    Parser,
+    QuaternionFloatingJoint,
+)
+
+from manipulation.station import (
+    LoadScenario,
+    MakeHardwareStation,
+    AddPointClouds,
+    AppendDirectives,
 )
 
 import numpy as np
@@ -117,3 +127,116 @@ def SetStationConfiguration(
         plant.GetModelInstanceByName("wsg"),
         [-gripper_setpoint / 2, gripper_setpoint / 2],
     )
+
+
+def create_living_room_scene(
+    meshcat: Meshcat | None = None,
+    parser_prefinalize_callback=None,
+) -> tuple[DiagramBuilder, RobotDiagram]:
+    """
+    Living Room Scene with Point Clouds, meshcat, and outputs.
+    """
+    # scenario_filename="scenarios/living_room_scene.yaml"
+    scenario_filename = "scenarios/living_room_scene_local_paths.yaml"
+    scenario = LoadScenario(filename=scenario_filename)
+    AppendDirectives(scenario, data="")
+
+    station = MakeHardwareStation(
+        scenario,
+        meshcat=meshcat,
+        parser_prefinalize_callback=parser_prefinalize_callback,
+    )
+    builder = DiagramBuilder()
+    builder.AddSystem(station)
+
+    # Add point clouds to the diagram and expose them as outputs
+    to_point_cloud = AddPointClouds(
+        scenario=scenario, station=station, builder=builder, meshcat=meshcat
+    )
+
+    for camera_name in to_point_cloud:
+        builder.ExportOutput(
+            to_point_cloud[camera_name].get_output_port(), f"{camera_name}_point_cloud"
+        )
+
+    assert isinstance(station, RobotDiagram)
+    return builder, station
+
+
+def create_welded_living_room_scene(
+    meshcat: Meshcat | None = None,
+) -> tuple[DiagramBuilder, RobotDiagram]:
+    def _parser_callback(parser: Parser):
+        plant: MultibodyPlant = parser.plant()
+        weld_all_free_objects_to_world(plant)
+
+    return create_living_room_scene(
+        meshcat=meshcat, parser_prefinalize_callback=_parser_callback
+    )
+
+
+def get_all_poses_from_objects(
+    plant: MultibodyPlant, plant_context: Context, objects_to_retrieve: list[str]
+) -> list[RigidTransform]:
+    poses = []
+
+    for obj_name in objects_to_retrieve:
+        model_instance = plant.GetModelInstanceByName(obj_name)
+        frame_indices = plant.GetFrameIndices(model_instance)
+
+        # Weld every link frame inside the model to the world
+        for frame_index in frame_indices:
+            link_frame = plant.get_frame(frame_index)
+            print(link_frame.name)
+            print(link_frame.is_body_frame())
+            X_WFrame = link_frame.CalcPoseInWorld(plant_context)
+            poses.append(X_WFrame)
+
+    return poses
+
+
+def weld_selected_objects_to_world(
+    plant: MultibodyPlant, objects_to_weld: list[str]
+) -> None:
+    """
+    Welds all objects in objects_to_weld to the world frame in the same position that they're currently in.
+
+    Each object in `objects_to_weld` is a model name.
+    """
+    for obj_name in objects_to_weld:
+        model_instance = plant.GetModelInstanceByName(obj_name)
+        frame_indices = plant.GetFrameIndices(model_instance)
+
+        # Remove all its normal joints, replacing them with welded joints:
+        for joint_index in plant.GetJointIndices(model_instance):
+            joint = plant.get_joint(joint_index)
+
+            # Create a new weld joint with the original joint's parent, child, and default pose.
+            parent_frame = joint.frame_on_parent()
+            child_frame = joint.frame_on_child()
+            joint_default_pose = joint.GetDefaultPose()
+
+            # Remove original joint before adding the weld
+            plant.RemoveJoint(joint)
+
+            plant.WeldFrames(parent_frame, child_frame, joint_default_pose)
+
+
+def weld_all_free_objects_to_world(plant: MultibodyPlant) -> None:
+    """
+    Welds all quaternion_floating_joints (replaceas them with weld_joints).
+    """
+    # Remove all QuaternionFloatingJoints and replcae them with welded_joints.
+    for joint_index in plant.GetJointIndices():
+        joint = plant.get_joint(joint_index)
+
+        if joint.type_name() == QuaternionFloatingJoint.kTypeName:
+            # Create a new weld joint with the original joint's parent, child, and default pose.
+            parent_frame = joint.frame_on_parent()
+            child_frame = joint.frame_on_child()
+            joint_default_pose = joint.GetDefaultPose()
+
+            # Remove original joint before adding the weld
+            plant.RemoveJoint(joint)
+
+            plant.WeldFrames(parent_frame, child_frame, joint_default_pose)
