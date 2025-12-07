@@ -18,6 +18,7 @@ from pydrake.all import (
     PrismaticJoint,
     ModelInstanceIndex,
     WeldJoint,
+    RotationMatrix,
 )
 
 from manipulation.station import (
@@ -26,6 +27,8 @@ from manipulation.station import (
     AddPointClouds,
     AppendDirectives,
 )
+
+from pathlib import Path
 
 from manipulation.scenarios import AddWsg
 
@@ -140,12 +143,15 @@ def create_living_room_scene(
     add_point_clouds: bool = True,
     weld_gripper: bool = False,
     copy_state_from_plant_and_context: tuple[MultibodyPlant, Context] | None = None,
+    convex_hull_sdf: Path | None = None,
 ) -> tuple[DiagramBuilder, RobotDiagram]:
     """
     Living Room Scene with Point Clouds, meshcat, and outputs.
 
     Can optionally copy over the state from an existing plant and its context
     in order to work from a non-beginning position.
+
+    convex_hull_sdf lets you specify a path to an sdf asset that contains the pick_model convex hull.
     """
     # scenario_filename="scenarios/living_room_scene.yaml"
     scenario_filename = "scenarios/living_room_scene_local_paths.yaml"
@@ -162,7 +168,9 @@ def create_living_room_scene(
     # Change what type of gripper we add based on whether or not it's welded.
     def _prefinalize_callback(parser: Parser):
         iiwa_model_instance = parser.plant().GetModelInstanceByName("iiwa")
-        AddWsg(parser.plant(), iiwa_model_instance, welded=weld_gripper, sphere=False)
+        gripper_model_instance = AddWsg(
+            parser.plant(), iiwa_model_instance, welded=weld_gripper, sphere=False
+        )
 
         # Call our passed in callback
         if parser_prefinalize_callback:
@@ -172,6 +180,48 @@ def create_living_room_scene(
         if copy_state_from_plant_and_context is not None:
             copy_object_positions_from_plant(
                 *copy_state_from_plant_and_context, parser.plant()
+            )
+
+        # Add Convex Hull
+        if convex_hull_sdf is not None:
+            convex_hull_model = parser.AddModels(convex_hull_sdf)
+            convex_hull_model = convex_hull_model[0]  # Only one model in SDF
+
+            parser_plant: MultibodyPlant = parser.plant()
+
+            # Get the single link / frame in there and weld it to the gripper
+            convex_hull_frame_ids = parser_plant.GetFrameIndices(convex_hull_model)
+            convex_hull_main_frame = parser_plant.get_frame(convex_hull_frame_ids[0])
+
+            gripper_frame_ids = parser_plant.GetFrameIndices(gripper_model_instance)
+            gripper_main_frame = parser_plant.get_frame(gripper_frame_ids[0])
+
+            # The idea: We want the model to mirror its configuration in the "real world",
+            # but now just welded to the gripper.
+
+            # Account for gripper offset with fingers.
+            p_GO = [0, 0.1, 0]
+
+            # Account for gripper rotation to the iiwa.
+            # R_IG = RollPitchYaw(np.pi / 2.0, 0, np.pi / 2)
+
+            # gripper_weld = parser_plant.GetJointIndices()
+            # R_GO =
+            R_GO = np.zeros((3, 3))
+
+            # Object x should point along gripper z
+            R_GO[:, 0] = [0, 0, 1]
+
+            # Object y should point along gripper negative x
+            R_GO[:, 1] = [-1, 0, 0]
+
+            # Object z should point along gripper negative y
+            R_GO[:, 2] = [0, -1, 0]
+
+            parser_plant.WeldFrames(
+                gripper_main_frame,
+                convex_hull_main_frame,
+                RigidTransform(RotationMatrix(R_GO), p_GO),
             )
 
     station = MakeHardwareStation(
@@ -201,6 +251,7 @@ def create_living_room_scene(
 def create_welded_living_room_scene(
     meshcat: Meshcat | None = None,
     copy_state_from_plant_and_context: tuple[MultibodyPlant, Context] | None = None,
+    convex_hull_sdf: Path | None = None,
 ) -> tuple[DiagramBuilder, RobotDiagram]:
     def _parser_callback(parser: Parser):
         plant: MultibodyPlant = parser.plant()
@@ -212,6 +263,7 @@ def create_welded_living_room_scene(
         add_point_clouds=False,
         weld_gripper=True,
         copy_state_from_plant_and_context=copy_state_from_plant_and_context,
+        convex_hull_sdf=convex_hull_sdf,
     )
 
 
@@ -321,27 +373,30 @@ def copy_object_positions_from_plant(
                 parent_model_name = child_plant.GetModelInstanceName(parent_model)
                 child_model_name = child_plant.GetModelInstanceName(child_model)
 
-                # Look up these same frames in the other plant
-                parent_model_teacher = teacher_plant.GetModelInstanceByName(
+                if teacher_plant.HasModelInstanceNamed(
                     parent_model_name
-                )
-                child_model_teacher = teacher_plant.GetModelInstanceByName(
-                    child_model_name
-                )
+                ) and teacher_plant.HasModelInstanceNamed(child_model_name):
+                    # Look up these same frames in the other plant
+                    parent_model_teacher = teacher_plant.GetModelInstanceByName(
+                        parent_model_name
+                    )
+                    child_model_teacher = teacher_plant.GetModelInstanceByName(
+                        child_model_name
+                    )
 
-                parent_frame_teacher = teacher_plant.GetFrameByName(
-                    parent_frame.name(), parent_model_teacher
-                )
-                child_frame_teacher = teacher_plant.GetFrameByName(
-                    child_frame.name(), child_model_teacher
-                )
+                    parent_frame_teacher = teacher_plant.GetFrameByName(
+                        parent_frame.name(), parent_model_teacher
+                    )
+                    child_frame_teacher = teacher_plant.GetFrameByName(
+                        child_frame.name(), child_model_teacher
+                    )
 
-                # Get ground truth info about pose
-                X_PC_teacher = teacher_plant.CalcRelativeTransform(
-                    teacher_plant_context, parent_frame_teacher, child_frame_teacher
-                )
+                    # Get ground truth info about pose
+                    X_PC_teacher = teacher_plant.CalcRelativeTransform(
+                        teacher_plant_context, parent_frame_teacher, child_frame_teacher
+                    )
 
-                # Use this truth to create a new weld.
-                # Remove the old joint, add the new one
-                child_plant.RemoveJoint(child_joint_instance)
-                child_plant.WeldFrames(parent_frame, child_frame, X_PC_teacher)
+                    # Use this truth to create a new weld.
+                    # Remove the old joint, add the new one
+                    child_plant.RemoveJoint(child_joint_instance)
+                    child_plant.WeldFrames(parent_frame, child_frame, X_PC_teacher)

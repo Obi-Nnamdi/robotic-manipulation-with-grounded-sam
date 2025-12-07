@@ -9,4 +9,6 @@ supervision
 transformers
 pycocotools
 
+# Random other dependencies
 trimesh[easy]
+coacd
