@@ -35,6 +35,18 @@ from manipulation.scenarios import AddWsg
 import numpy as np
 import trimesh
 
+
+def scale_trimesh_from_center(mesh: trimesh.Trimesh, scale: float):
+    center_of_mass = mesh.center_mass
+
+    # Put center of mass at the origin, scale from the center, then put it back.
+    mesh.apply_translation(-center_of_mass)
+    mesh.apply_scale(scale)
+    mesh.apply_translation(center_of_mass)
+
+    return mesh
+
+
 # REALLY need to make sure that I get this implementation right as
 # it underlies everything else I do. Basically copying from Drake ngl.
 def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth_image: ImageDepth32F, mask: np.ndarray):
@@ -221,7 +233,8 @@ def create_living_room_scene(
             parser_plant.WeldFrames(
                 gripper_main_frame,
                 convex_hull_main_frame,
-                RigidTransform(RotationMatrix(R_GO), p_GO),
+                # RigidTransform(RotationMatrix(R_GO), p_GO),
+                RigidTransform(),
             )
 
     station = MakeHardwareStation(
