@@ -16,6 +16,8 @@ from pydrake.all import (
     Parser,
     QuaternionFloatingJoint,
     PrismaticJoint,
+    ModelInstanceIndex,
+    WeldJoint,
 )
 
 from manipulation.station import (
@@ -137,9 +139,13 @@ def create_living_room_scene(
     parser_prefinalize_callback=None,
     add_point_clouds: bool = True,
     weld_gripper: bool = False,
+    copy_state_from_plant_and_context: tuple[MultibodyPlant, Context] | None = None,
 ) -> tuple[DiagramBuilder, RobotDiagram]:
     """
     Living Room Scene with Point Clouds, meshcat, and outputs.
+
+    Can optionally copy over the state from an existing plant and its context
+    in order to work from a non-beginning position.
     """
     # scenario_filename="scenarios/living_room_scene.yaml"
     scenario_filename = "scenarios/living_room_scene_local_paths.yaml"
@@ -161,6 +167,12 @@ def create_living_room_scene(
         # Call our passed in callback
         if parser_prefinalize_callback:
             parser_prefinalize_callback(parser)
+
+        # Copy objects callback
+        if copy_state_from_plant_and_context is not None:
+            copy_object_positions_from_plant(
+                *copy_state_from_plant_and_context, parser.plant()
+            )
 
     station = MakeHardwareStation(
         scenario,
@@ -188,6 +200,7 @@ def create_living_room_scene(
 
 def create_welded_living_room_scene(
     meshcat: Meshcat | None = None,
+    copy_state_from_plant_and_context: tuple[MultibodyPlant, Context] | None = None,
 ) -> tuple[DiagramBuilder, RobotDiagram]:
     def _parser_callback(parser: Parser):
         plant: MultibodyPlant = parser.plant()
@@ -198,6 +211,7 @@ def create_welded_living_room_scene(
         parser_prefinalize_callback=_parser_callback,
         add_point_clouds=False,
         weld_gripper=True,
+        copy_state_from_plant_and_context=copy_state_from_plant_and_context,
     )
 
 
@@ -219,7 +233,6 @@ def get_all_poses_from_objects(
             poses.append(X_WFrame)
 
     return poses
-
 
 def weld_selected_objects_to_world(
     plant: MultibodyPlant, objects_to_weld: list[str]
@@ -265,3 +278,70 @@ def weld_all_free_objects_to_world(plant: MultibodyPlant) -> None:
             plant.RemoveJoint(joint)
 
             plant.WeldFrames(parent_frame, child_frame, joint_default_pose)
+
+
+def copy_object_positions_from_plant(
+    teacher_plant: MultibodyPlant,
+    teacher_plant_context: Context,
+    child_plant: MultibodyPlant,
+):
+    # From Drake documentation for multibody plant:
+    # Indices 0 and 1 are reserved for the world and stuff without an index. We're not focusing on those.
+    start_index = 2
+
+    # Object positions we're not going to copy (iiwa can be done w/ context objects,
+    #  gripper can be welded or not between plants and doesn't make sense to copy)
+    objects_to_ignore = set(["iiwa", "gripper"])
+
+    for model_instance in range(start_index, child_plant.num_model_instances()):
+        child_model_instance = ModelInstanceIndex(model_instance)
+
+        # Don't copy over objects we're ignoring.
+        model_name = child_plant.GetModelInstanceName(child_model_instance)
+        if model_name in objects_to_ignore:
+            continue
+
+        # Look up joints belonging to child
+        child_model_joints = child_plant.GetJointIndices(child_model_instance)
+        for joint_idx in child_model_joints:
+            child_joint_instance = child_plant.get_joint(joint_idx)
+
+            # Only handle weld joints (others can be handled w/ a context obj)
+            if child_joint_instance.type_name() == WeldJoint.kTypeName:
+                # Calc relative transform between the two bodies involved in the teacher plant
+                # and replace the weld with a new one based on that.
+
+                # Get joint info for looking up in teacher plant
+                parent_frame = child_joint_instance.frame_on_parent()
+                child_frame = child_joint_instance.frame_on_child()
+
+                parent_model = child_joint_instance.parent_body().model_instance()
+                child_model = child_joint_instance.child_body().model_instance()
+
+                parent_model_name = child_plant.GetModelInstanceName(parent_model)
+                child_model_name = child_plant.GetModelInstanceName(child_model)
+
+                # Look up these same frames in the other plant
+                parent_model_teacher = teacher_plant.GetModelInstanceByName(
+                    parent_model_name
+                )
+                child_model_teacher = teacher_plant.GetModelInstanceByName(
+                    child_model_name
+                )
+
+                parent_frame_teacher = teacher_plant.GetFrameByName(
+                    parent_frame.name(), parent_model_teacher
+                )
+                child_frame_teacher = teacher_plant.GetFrameByName(
+                    child_frame.name(), child_model_teacher
+                )
+
+                # Get ground truth info about pose
+                X_PC_teacher = teacher_plant.CalcRelativeTransform(
+                    teacher_plant_context, parent_frame_teacher, child_frame_teacher
+                )
+
+                # Use this truth to create a new weld.
+                # Remove the old joint, add the new one
+                child_plant.RemoveJoint(child_joint_instance)
+                child_plant.WeldFrames(parent_frame, child_frame, X_PC_teacher)
