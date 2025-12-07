@@ -19,6 +19,7 @@ from pydrake.all import (
     ModelInstanceIndex,
     WeldJoint,
     RotationMatrix,
+    RigidBody,
 )
 
 from manipulation.station import (
@@ -208,33 +209,24 @@ def create_living_room_scene(
             gripper_frame_ids = parser_plant.GetFrameIndices(gripper_model_instance)
             gripper_main_frame = parser_plant.get_frame(gripper_frame_ids[0])
 
-            # The idea: We want the model to mirror its configuration in the "real world",
-            # but now just welded to the gripper.
-
-            # Account for gripper offset with fingers.
-            p_GO = [0, 0.1, 0]
-
-            # Account for gripper rotation to the iiwa.
-            # R_IG = RollPitchYaw(np.pi / 2.0, 0, np.pi / 2)
-
-            # gripper_weld = parser_plant.GetJointIndices()
-            # R_GO =
-            R_GO = np.zeros((3, 3))
-
-            # Object x should point along gripper z
-            R_GO[:, 0] = [0, 0, 1]
-
-            # Object y should point along gripper negative x
-            R_GO[:, 1] = [-1, 0, 0]
-
-            # Object z should point along gripper negative y
-            R_GO[:, 2] = [0, -1, 0]
-
             parser_plant.WeldFrames(
                 gripper_main_frame,
                 convex_hull_main_frame,
-                # RigidTransform(RotationMatrix(R_GO), p_GO),
                 RigidTransform(),
+            )
+
+            # Exclude collisions between the gripper body and convex hull
+            # (Enables better IRIS region checking and IK)
+            collision_filter_groups = parser.GetCollisionFilterGroups()
+
+            gripper_body: RigidBody = gripper_main_frame.body()
+            convex_hull_body: RigidBody = convex_hull_main_frame.body()
+
+            collision_filter_groups.AddExclusionPair(
+                (
+                    gripper_body.scoped_name().to_string(),
+                    convex_hull_body.scoped_name().to_string(),
+                )
             )
 
     station = MakeHardwareStation(
