@@ -16,6 +16,7 @@ from pydrake.all import (
     HPolyhedron,
     InverseKinematics,
     IrisInConfigurationSpace,
+    IrisNp,
     IrisOptions,
     Meshcat,
     LoadIrisRegionsYamlFile,
@@ -197,6 +198,53 @@ def solve_ik_for_pose(
         raise RuntimeError("IK did not succeed")
 
     return tuple(result.GetSolution(q_vars))
+
+
+def create_default_iris_option_template(
+    iter_limit=4,
+    collision_samples=2,
+    margin=0.05,
+    seed=1235,
+) -> IrisOptions:
+    options = IrisOptions()
+    options.num_collision_infeasible_samples = collision_samples
+    options.random_seed = seed
+    options.require_sample_point_is_contained = True
+    options.configuration_space_margin = margin
+    options.iteration_limit = iter_limit
+
+    return options
+
+
+def create_iris_region(
+    q_seed: np.ndarray,
+    plant: MultibodyPlant,
+    diagram: MultibodyPlant,
+    diagram_context: Context,
+    iris_options: IrisOptions,
+) -> HPolyhedron:
+    """
+    Initialize an iris region from a specified seed q point.
+
+    :param q_seed: Description
+    :type q_seed: np.ndarray
+    :param plant: Description
+    :type plant: MultibodyPlant
+    :param plant_context: Description
+    :type plant_context: Context
+    :param iris_options: Description
+    :type iris_options: IrisOptions
+    :return: Description
+    :rtype: HPolyhedron
+    """
+
+    # Set seed position
+    plant_context = plant.GetMyContextFromRoot(diagram_context)
+    plant.SetPositions(plant_context, q_seed)
+    diagram.ForcedPublish(diagram_context)
+
+    # perform IRIS
+    return IrisNp(plant, plant_context, iris_options)
 
 
 def gcs_trajopt_from_start_to_goal(
