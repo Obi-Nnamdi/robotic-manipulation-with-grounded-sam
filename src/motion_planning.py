@@ -31,6 +31,9 @@ from pydrake.all import (
     Solve,
     Sphere,
     StartMeshcat,
+    BezierCurve,
+    Trajectory,
+    PiecewisePolynomial,
 )
 from pydrake.planning import GcsTrajectoryOptimization
 
@@ -49,7 +52,7 @@ def solve_IK(
     """
 
     ik = InverseKinematics(plant, plant_context)
-    # TODO: add a minimum distance we must keep from all geometries in our environment
+    # Add a minimum distance we must keep from all geometries in our environment
     # (this is to prevent collisions)
     # use a minimum distance (aka bound in the Drake function args) of 0.001
     # and an influence_distance_offset of 0.01
@@ -70,21 +73,67 @@ def solve_IK(
         theta_bound,
     )
 
-    #  TODO: get the joint space variables
+    # get the joint space variables
     q_vars = ik.q()[:7]
 
-    # TODO: get the program from your Inverse Kinematics object
+    # get the program from your Inverse Kinematics object
     prog = ik.prog()
 
-    # TODO: add a distance squared cost on the difference
+    # add a distance squared cost on the difference
     # between your initial joint locations and your joint variables
     # Hint: use AddQuadraticErrorCost
     prog.AddQuadraticErrorCost(1.0, q_initial, q_vars)
 
-    # TODO: set an initial guess for your IK solve to your initial position
+    # set an initial guess for your IK solve to your initial position
     prog.SetInitialGuess(q_vars, q_initial)
 
-    # TODO: solve your IK program
+    # solve your IK program
+    result = Solve(prog)
+    if not result.is_success():
+        raise RuntimeError("IK did not succeed")
+
+    return result.GetSolution(q_vars)
+
+
+# Using GCS.
+def solve_IK_position(
+    plant: MultibodyPlant,
+    plant_context: Context,
+    goal_pos: np.ndarray,
+    ee_frame: RigidBodyFrame,
+    q_initial: np.ndarray,
+) -> np.ndarray | None:
+    """
+    Version of IK for GCS with no orientation constraint.
+    """
+
+    ik = InverseKinematics(plant, plant_context)
+    # Add a minimum distance we must keep from all geometries in our environment
+    # (this is to prevent collisions)
+    # use a minimum distance (aka bound in the Drake function args) of 0.001
+    # and an influence_distance_offset of 0.01
+    ik.AddMinimumDistanceLowerBoundConstraint(0.001, influence_distance_offset=0.01)
+
+    # Constrain our end effector (the gripper) to be at the goal position
+    ik.AddPositionConstraint(
+        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos, goal_pos
+    )
+
+    # get the joint space variables
+    q_vars = ik.q()[:7]
+
+    # get the program from your Inverse Kinematics object
+    prog = ik.prog()
+
+    # add a distance squared cost on the difference
+    # between your initial joint locations and your joint variables
+    # Hint: use AddQuadraticErrorCost
+    prog.AddQuadraticErrorCost(1.0, q_initial, q_vars)
+
+    # set an initial guess for your IK solve to your initial position
+    prog.SetInitialGuess(q_vars, q_initial)
+
+    # solve your IK program
     result = Solve(prog)
     if not result.is_success():
         raise RuntimeError("IK did not succeed")
@@ -200,6 +249,39 @@ def AnimateIris(
     meshcat.DeleteButton("Stop Animation")
 
 
+def scale_gcs_trajectory(
+    traj: CompositeTrajectory, speed_factor=1.0
+) -> CompositeTrajectory:
+    """
+    Modifies the speed of a CompositeTrajectory of Bezier curves by a speed factor.
+    (higher is slower.)
+    """
+    new_traj_segments = []
+    for segment_id in range(traj.get_number_of_segments()):
+        segment_curve: BezierCurve = traj.segment(segment_id)
+
+        new_start = segment_curve.start_time() * speed_factor
+        new_end = segment_curve.end_time() * speed_factor
+        new_curve = BezierCurve(new_start, new_end, segment_curve.control_points())
+
+        new_traj_segments.append(new_curve)
+
+    return CompositeTrajectory(new_traj_segments)
+
+
+def retime_gcs_trajectory(
+    traj: CompositeTrajectory, duration=1.0
+) -> CompositeTrajectory:
+    """
+    Modifies the speed of a CompositeTrajectory of Bezier curves to have a duration of `duration`.
+    """
+    # Assume start time is always 0 or things get weird
+    assert traj.start_time() == 0
+
+    current_duration = traj.end_time()
+    return scale_gcs_trajectory(traj, duration / current_duration)
+
+
 def show_gcs_graph(graph_of_convex_sets: GraphOfConvexSets) -> None:
     display(
         SVG(
@@ -208,3 +290,59 @@ def show_gcs_graph(graph_of_convex_sets: GraphOfConvexSets) -> None:
             ].create_svg()
         )
     )
+
+
+def _q7(q: tuple) -> np.ndarray:
+    """Ensure a 7-DoF joint vector shaped (7,)."""
+    return np.asarray(q, float).reshape(
+        7,
+    )
+
+
+def create_wsg_companion_traj(
+    q_traj: Trajectory, wsg_value: float
+) -> PiecewisePolynomial:
+    """
+    Creates a companion trajectory that holds the wsg at some value for an iiwa trajectory.
+    """
+
+    # Iiwa values don't matter here
+    wsg_keyframes = [
+        (q_traj.start_time(), np.zeros(7), wsg_value),
+        (q_traj.end_time(), np.zeros(7), wsg_value),
+    ]
+
+    _, wsg_traj = build_trajs_from_keyframes(wsg_keyframes)
+
+    return wsg_traj
+
+
+def integrate_keyframes(
+    all_keyframes: list[tuple[float, np.ndarray, float]],
+) -> list[tuple[float, np.ndarray, float]]:
+    """
+    Convert from keyframes representing duration to keyframes representing exact time.
+    """
+    time_acc = 0
+    new_keyframes = []
+    for time, q_sample, wsg_sample in all_keyframes:
+        time_acc += time
+        new_keyframes.append([time_acc, q_sample, wsg_sample])
+
+    return new_keyframes
+
+
+def build_trajs_from_keyframes(
+    all_keyframes: list[tuple[float, np.ndarray, float]],
+) -> tuple[Trajectory, Trajectory]:
+    """
+    Build iiwa and wsg trajectories from keyframes of the form (time, iiwa_state, wsg_state)
+    """
+    keyframe_times = [time for time, *_ in all_keyframes]
+    q_samples = np.stack([_q7(sample) for _, sample, _ in all_keyframes], axis=1)
+    wsg_samples = np.asarray([sample for _, _, sample in all_keyframes]).reshape(1, -1)
+
+    q_traj = PiecewisePolynomial.FirstOrderHold(keyframe_times, q_samples)
+    wsg_traj = PiecewisePolynomial.FirstOrderHold(keyframe_times, wsg_samples)
+
+    return q_traj, wsg_traj
