@@ -33,8 +33,17 @@ from pydrake.all import (
     StartMeshcat,
     BezierCurve,
     Trajectory,
+    RobotDiagram,
     PiecewisePolynomial,
+    GcsTrajectoryOptimization,
+    TrajectorySource,
+    Simulator,
 )
+
+from manipulation.meshcat_utils import AddMeshcatTriad, PublishPositionTrajectory
+from manipulation import running_as_notebook
+from helpers import create_living_room_scene
+
 from pydrake.planning import GcsTrajectoryOptimization
 
 
@@ -51,7 +60,7 @@ def solve_IK(
     Version of IK for GCS.
     """
 
-    ik = InverseKinematics(plant, plant_context)
+    ik = InverseKinematics(plant, plant_context)  # type: ignore
     # Add a minimum distance we must keep from all geometries in our environment
     # (this is to prevent collisions)
     # use a minimum distance (aka bound in the Drake function args) of 0.001
@@ -61,7 +70,7 @@ def solve_IK(
     goal_pos = X_WG_target.translation()
     # Constrain our end effector (the gripper) to be at the goal position
     ik.AddPositionConstraint(
-        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos, goal_pos
+        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos, goal_pos  # type: ignore
     )
 
     # Constrain rotation
@@ -107,7 +116,7 @@ def solve_IK_position(
     Version of IK for GCS with no orientation constraint.
     """
 
-    ik = InverseKinematics(plant, plant_context)
+    ik = InverseKinematics(plant, plant_context)  # type: ignore
     # Add a minimum distance we must keep from all geometries in our environment
     # (this is to prevent collisions)
     # use a minimum distance (aka bound in the Drake function args) of 0.001
@@ -116,7 +125,7 @@ def solve_IK_position(
 
     # Constrain our end effector (the gripper) to be at the goal position
     ik.AddPositionConstraint(
-        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos, goal_pos
+        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos, goal_pos  # type: ignore
     )
 
     # get the joint space variables
@@ -175,19 +184,164 @@ def solve_ik_for_pose(
     ik.AddOrientationConstraint(gripper_frame, RotationMatrix(), world_frame, X_WG_target.rotation(), theta_bound)
 
     # TODO: Add Position constraint
-    ik.AddPositionConstraint(gripper_frame, [0, 0, 0], world_frame, X_WG_target.translation() - pos_tol, X_WG_target.translation() + pos_tol)
+    ik.AddPositionConstraint(gripper_frame, [0, 0, 0], world_frame, X_WG_target.translation() - pos_tol, X_WG_target.translation() + pos_tol)  # type: ignore
 
     # TODO: Add Joint centering cost
-    prog.AddQuadraticErrorCost(1.0, q_nominal, q_vars)
+    prog.AddQuadraticErrorCost(1.0, q_nominal, q_vars)  # type: ignore
 
     # Initial guess
-    prog.SetInitialGuess(q_vars, q_nominal)
+    prog.SetInitialGuess(q_vars, q_nominal)  # type: ignore
 
     result = Solve(prog)
     if not result.is_success():
         raise RuntimeError("IK did not succeed")
 
     return tuple(result.GetSolution(q_vars))
+
+
+def gcs_trajopt_from_start_to_goal(
+    plant: MultibodyPlant,
+    home_region: HPolyhedron,
+    start_region: HPolyhedron,
+    goal_region: HPolyhedron,
+    q_start: np.ndarray,
+    q_goal: np.ndarray,
+    debug: bool = False,
+    debug_station_and_root_context: tuple[RobotDiagram, Context] | None = None,
+) -> CompositeTrajectory:
+    """
+    Logic for using GCS to plan through a home_region, start_region (base_region), and goal_region
+    from q_start to q_goal.
+
+    :param plant: MultibodyPlant we're planning through. Everything should be welded EXCEPT the iiwa.
+    :type plant: MultibodyPlant
+    :param home_region: Region we start in (q_start should be in here).
+    :type home_region: HPolyhedron
+    :param start_region: "Familiar" Region of empty space that we manuever through.
+    :type start_region: HPolyhedron
+    :param goal_region: Description Region we end in (q_goal should be in here).
+    :type goal_region: HPolyhedron
+    :return: iiwa trajectory (or error if nothing is found)
+    :rtype: CompositeTrajectory
+    """
+
+    gcs = GcsTrajectoryOptimization(len(q_start))
+
+    home_node = gcs.AddRegions([home_region], [], 1, name="Home Node")
+    start_node = gcs.AddRegions([start_region], [], 1, name="Start Node")
+    goal_node = gcs.AddRegions([goal_region], [], 1, name="Goal Node")
+
+    start_point = Point(q_start)
+    goal_point = Point(q_goal)
+
+    source = gcs.AddRegions([start_point], [], 0, name="source")
+    target = gcs.AddRegions([goal_point], [], 0, name="target")
+
+    # Basic Connections (source -> home -> start -> goal -> target)
+    gcs.AddEdges(source, home_node)
+    gcs.AddEdges(home_node, start_node)
+    gcs.AddEdges(start_node, goal_node)
+    gcs.AddEdges(goal_node, target)
+
+    # Skip connection nodes
+    gcs.AddEdges(source, start_node)  # (source -> start -> goal -> target)
+    gcs.AddEdges(home_node, goal_node)  # (source -> home -> goal -> target)
+
+    gcs.AddTimeCost()
+    gcs.AddPathLengthCost()
+    gcs.AddVelocityBounds(
+        plant.GetVelocityLowerLimits(), plant.GetVelocityUpperLimits()
+    )
+
+    if debug and running_as_notebook:
+        show_gcs_graph(gcs.graph_of_convex_sets())
+
+    # Standard options from PSET (not affecting performance much)
+    options = GraphOfConvexSetsOptions()
+    options.preprocessing = True
+    options.max_rounded_paths = 10
+    options.rounding_seed = 1235
+
+    traj, result = gcs.SolvePath(source, target, options)
+
+    if result.is_success():
+        print("Path found successfully!")
+
+        if debug_station_and_root_context is not None:
+            print("Displaying Path Traj in Meshcat")
+            visualize_position_trajectory(traj, *debug_station_and_root_context)
+
+        return traj
+    else:
+        raise RuntimeError(
+            f"No feasible path found. Result: {result.get_solution_result()}"
+        )
+
+
+def visualize_position_trajectory(
+    traj: Trajectory, debug_station: RobotDiagram, debug_root_context: Context
+):
+    plant = debug_station.plant()
+    visualizer = debug_station.GetSubsystemByName("meshcat_visualizer(illustration)")
+    PublishPositionTrajectory(traj, debug_root_context, plant, visualizer)
+    visualizer.ForcedPublish(visualizer.GetMyContextFromRoot(debug_root_context))
+
+
+# TODO: Custom loading of station sims? Or just save and create one BIG trajectory?
+def sim_trajectories(
+    q_traj: Trajectory, wsg_traj: Trajectory, meshcat: Meshcat | None = None
+) -> tuple[DiagramBuilder, RobotDiagram, Context]:
+    """
+    Create station for simulating the trajectories of an iiwa and wsg
+    inside the living room.
+
+    :param q_traj: Description
+    :param wsg_traj: Description
+    :param meshcat: Description
+    :type meshcat: Meshcat | None
+    """
+    if meshcat:
+        # Reset meshcat
+        meshcat.Delete()
+
+    builder_sim, station_sim = create_living_room_scene(
+        meshcat, add_point_clouds=False, weld_gripper=False
+    )
+
+    # Connect up iiwa imports
+    traj_q_system = builder_sim.AddSystem(TrajectorySource(q_traj))
+    builder_sim.Connect(
+        traj_q_system.get_output_port(0), station_sim.GetInputPort("iiwa.position")
+    )
+
+    # Connect up wsg imports
+    wsg_position_source = builder_sim.AddSystem(TrajectorySource(wsg_traj))
+    builder_sim.Connect(
+        wsg_position_source.get_output_port(0),
+        station_sim.GetInputPort("gripper.position"),
+    )
+
+    diagram_sim = builder_sim.Build()
+    simulation = Simulator(diagram_sim)
+    if running_as_notebook:
+        simulation.set_target_realtime_rate(1.0)
+
+    context_sim = simulation.get_mutable_context()
+    diagram_sim.ForcedPublish(context_sim)
+
+    # Record to meshcat and run simulation
+    if meshcat:
+        meshcat.StartRecording()
+
+    simulation.Initialize()
+    simulation.AdvanceTo(q_traj.end_time())
+    # simulation.AdvanceTo(q_traj.end_time() if running_as_notebook else 0.1)
+
+    if meshcat:
+        meshcat.StopRecording()
+        meshcat.PublishRecording()
+
+    return builder_sim, station_sim, context_sim
 
 
 def AnimateIris(
