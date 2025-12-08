@@ -19,6 +19,7 @@ from pydrake.all import (
     ModelInstanceIndex,
     WeldJoint,
     RotationMatrix,
+    Frame,
     RigidBody,
 )
 
@@ -28,6 +29,8 @@ from manipulation.station import (
     AddPointClouds,
     AppendDirectives,
 )
+
+from manipulation.create_sdf_from_mesh import create_sdf_from_mesh
 
 from pathlib import Path
 
@@ -46,6 +49,72 @@ def scale_trimesh_from_center(mesh: trimesh.Trimesh, scale: float):
     mesh.apply_translation(center_of_mass)
 
     return mesh
+
+
+def get_gripper_frame_from_plant(
+    plant: MultibodyPlant, gripper_name="gripper"
+) -> Frame:
+    gripper_instance = plant.GetModelInstanceByName(gripper_name)
+    return plant.GetFrameByName("body", gripper_instance)
+
+
+def create_convex_hull_sdf(
+    convex_hull_non_centered: trimesh.Trimesh,
+    plant: MultibodyPlant,
+    plant_context: Context,
+    mesh_padding_scale=1.2,
+    save_path="./assets/centered_model_convex_hull.obj",
+) -> Path:
+    """
+    Create an SDF of a convex hull model with coordinates that allow it
+    to be perfectly transformed back into place when welded to the gripper.
+
+    :param convex_hull_non_centered: Description
+    :type convex_hull_non_centered: trimesh.Trimesh
+    :param plant: Any plant that has a gripper.
+                  Include a context for the gripper to be at the desired location.
+    :type plant: save_path
+    :return: Description
+    :rtype: Path
+    """
+    model_convex_hull_centered = convex_hull_non_centered.copy()
+
+    # Invert the current gripper transform and save it out to the SDF so that everything is correct when we load it
+    X_WGcurrent = get_gripper_frame_from_plant(plant).CalcPoseInWorld(plant_context)
+    X_GW = X_WGcurrent.inverse()
+
+    model_convex_hull_centered.apply_transform(X_GW.GetAsMatrix4())
+
+    # Scale mesh from center
+    scale_trimesh_from_center(model_convex_hull_centered, mesh_padding_scale)
+
+    # Save model
+    centered_obj_file_info = trimesh.exchange.obj.export_obj(  # type: ignore
+        model_convex_hull_centered, include_normals=True
+    )
+    with open(save_path, "w") as file:
+        file.write(centered_obj_file_info)
+
+    centered_convex_hull_path = Path(save_path)
+
+    # Generate SDF file
+    create_sdf_from_mesh(
+        centered_convex_hull_path,
+        1.0,  # Mass
+        1.0,  # scale (don't change)
+        False,  # Hydroelastic compliant
+        1.0,  # Hydroelastic modulus
+        None,  # Dissaption -> Friction coeffs
+        None,
+        None,
+        False,  # preview with trimesh
+    )
+
+    centered_convex_sdf_path = centered_convex_hull_path.parent / (
+        centered_convex_hull_path.stem + ".sdf"
+    )
+
+    return centered_convex_sdf_path
 
 
 # REALLY need to make sure that I get this implementation right as

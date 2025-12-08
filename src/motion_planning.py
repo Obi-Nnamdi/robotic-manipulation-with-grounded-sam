@@ -43,7 +43,7 @@ from pydrake.all import (
 
 from manipulation.meshcat_utils import AddMeshcatTriad, PublishPositionTrajectory
 from manipulation import running_as_notebook
-from helpers import create_living_room_scene
+from helpers import create_living_room_scene, get_gripper_frame_from_plant
 
 from pydrake.planning import GcsTrajectoryOptimization
 
@@ -175,7 +175,7 @@ def solve_ik_for_pose(
         joint configuration. Each element of the tuple is a float.
     """
     world_frame = plant.world_frame()
-    gripper_frame = plant.GetFrameByName("body")
+    gripper_frame = get_gripper_frame_from_plant(plant)
 
     ik = InverseKinematics(plant)
     q_vars = ik.q()[:7]
