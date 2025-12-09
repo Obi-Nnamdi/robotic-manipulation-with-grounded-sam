@@ -177,7 +177,7 @@ def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth
     masked_depths = depths[full_mask]
 
     camera_space_coords_x = (scale * masked_depths * u_cx * fx_inv)
-    camera_space_coords_y = (scale * masked_depths * v_cy * fx_inv)
+    camera_space_coords_y = scale * masked_depths * v_cy * fy_inv
     camera_space_coords_z = (scale * masked_depths)
 
     camera_space_coords = np.vstack((camera_space_coords_x, camera_space_coords_y, camera_space_coords_z)) # (3, n)
