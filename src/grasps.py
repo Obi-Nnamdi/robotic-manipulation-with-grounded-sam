@@ -100,6 +100,10 @@ def compute_grasp_from_points(
     # return the resulting transform
     X_OG = RigidTransform(R_OG, p_OG_O)
 
+    # TODO: Produce a few grasp candidates with random rotations on the (y-axis) so we're always
+    # picking it up in an aligned way (alternate b/t cardinal directions)
+    # Should be able to solve for pick and pre-pick poses for the configuration.
+
     # Offset
     offset = [0, -0.1, 0]
     X_GGoff = RigidTransform(offset)

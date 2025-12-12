@@ -56,6 +56,7 @@ def solve_IK(
     ee_frame: RigidBodyFrame,
     q_initial: np.ndarray,
     theta_bound: float = 0.01 * np.pi,
+    pos_tol: float = 0,
 ) -> np.ndarray | None:
     """
     Version of IK for GCS.
@@ -71,7 +72,7 @@ def solve_IK(
     goal_pos = X_WG_target.translation()
     # Constrain our end effector (the gripper) to be at the goal position
     ik.AddPositionConstraint(
-        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos, goal_pos  # type: ignore
+        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos - pos_tol, goal_pos + pos_tol  # type: ignore
     )
 
     # Constrain rotation

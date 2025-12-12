@@ -196,6 +196,15 @@ def convert_drake_pc_to_trimesh_pc(drake_pc: PointCloud) -> trimesh.PointCloud:
     return trimesh_pc
 
 
+def convert_trimesh_pc_to_drake_pc(trimesh_pc: trimesh.PointCloud) -> PointCloud:
+    """
+    Only transfers vertex data, no colors.
+    """
+    drake_pc = PointCloud(new_size=trimesh_pc.shape[0])
+    drake_pc.mutable_xyzs()[:] = trimesh_pc.vertices.T
+    return drake_pc
+
+
 def SetStationConfiguration(
     q_iiwa: tuple,
     gripper_setpoint: float,
