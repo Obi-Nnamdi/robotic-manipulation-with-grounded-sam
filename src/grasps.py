@@ -103,6 +103,8 @@ def compute_grasp_from_points(
     # TODO: Produce a few grasp candidates with random rotations on the (y-axis) so we're always
     # picking it up in an aligned way (alternate b/t cardinal directions)
     # Should be able to solve for pick and pre-pick poses for the configuration.
+    # Wonder if I could directly optimize for the best gripper rotation?
+    # Check out the class for minimum_distance_lb_constraint: https://drake.mit.edu/pydrake/pydrake.multibody.inverse_kinematics.html#pydrake.multibody.inverse_kinematics.MinimumDistanceLowerBoundConstraint
 
     # Offset
     offset = [0, -0.1, 0]
