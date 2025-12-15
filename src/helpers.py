@@ -19,6 +19,7 @@ from pydrake.all import (
     ModelInstanceIndex,
     WeldJoint,
     RotationMatrix,
+    RigidBodyFrame,
     Frame,
     RigidBody,
 )
@@ -40,6 +41,16 @@ import numpy as np
 import trimesh
 
 
+def get_iiwa_q_nominal() -> list[float]:
+    """
+    Nominal q joint configuration for the iiwa.
+
+    :return: Joint configuration for iiwa in its starting (nominal) configuration, as would be input into a `plant.SetPositions` function.
+    :rtype: list[float]
+    """
+    return [0, 0.1, 0, -1.2, 0, 1.6, 0]
+
+
 def scale_trimesh_from_center(mesh: trimesh.Trimesh, scale: float):
     center_of_mass = mesh.center_mass
 
@@ -53,9 +64,15 @@ def scale_trimesh_from_center(mesh: trimesh.Trimesh, scale: float):
 
 def get_gripper_frame_from_plant(
     plant: MultibodyPlant, gripper_name="gripper"
-) -> Frame:
+) -> RigidBodyFrame:
     gripper_instance = plant.GetModelInstanceByName(gripper_name)
-    return plant.GetFrameByName("body", gripper_instance)
+    body_frame = plant.GetFrameByName("body", gripper_instance)
+
+    # We're looking for the actual RigidBodyFrame on the Gripper
+    assert body_frame.is_body_frame()
+    assert isinstance(body_frame, RigidBodyFrame)
+
+    return body_frame
 
 
 def create_convex_hull_sdf(

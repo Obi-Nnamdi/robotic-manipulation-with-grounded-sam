@@ -1,9 +1,13 @@
 from pydrake.all import (
     RigidTransform,
     RotationMatrix,
+    MultibodyPlant,
+    Context,
 )
 import trimesh
 import numpy as np
+from motion_planning import solve_IK
+from helpers import get_gripper_frame_from_plant
 from typing import Tuple, List
 
 # Structure: (point_1, point_2, normal_1, normal_2)
@@ -11,7 +15,7 @@ AntipodeCandidateType = Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 def sample_colinear_points(
-    mesh: trimesh.Trimesh, n_sample_points: int
+    mesh: trimesh.Trimesh, n_sample_points: int, seed: int | None
 ) -> List[AntipodeCandidateType]:
     """
     Compute n_sample_points point pairs for the mesh that are colinear.
@@ -25,7 +29,9 @@ def sample_colinear_points(
     candidates = []
 
     # TODO: sample `n_sample_points` from the surface of the mesh
-    samples, face_indices = trimesh.sample.sample_surface(mesh, n_sample_points)
+    samples, face_indices = trimesh.sample.sample_surface(
+        mesh, n_sample_points, seed=seed
+    )
 
     # TODO: index into the mesh `face_normals` to get the normals q for all the sampled points
     normals = mesh.face_normals[face_indices]
@@ -50,6 +56,7 @@ def sample_colinear_points(
         # TODO: add the tuple of the two points and their normals to the `candidates` list
         candidates.append((ray_origin, first_hit_location, sample_normal, first_hit_face_normal))
     return candidates
+
 
 def compute_grasp_from_points(
     antipodal_pt: AntipodeCandidateType,
@@ -113,36 +120,53 @@ def compute_grasp_from_points(
     X_OGoff = X_OG @ X_GGoff    
     return X_OGoff
 
+
 # TODO: Need a better way to do this (multibody plant?)
-def check_collision_free(X_WG: RigidTransform) -> bool:
+def check_collision_free(
+    X_WG: RigidTransform,
+    plant: MultibodyPlant,
+    q_initial: np.ndarray,
+    plant_context: Context,
+) -> tuple[bool, np.ndarray | None]:
     """
-    Checks if the gripper collides with the table. The table can be represented as a flat plane centered at the
-    origin with a normal vector pointing in the z-axis in world coordinates.
+    Checks if it is possible to form an IK configuration with the gripper pose that doesn't collide with the world.
     params:
-        X_WG (ndarray): (4x4) matrix describing gripper frame in the world coordinates
+        X_WG (ndarray): RigidTransform of the gripper.
     returns:
-        True if the gripper is in a collision free pose, False otherwise
+        True if the gripper is in a collision free pose, False otherwise.
+        If true, also returns the solved IK pose.
     """
-    gripper_vertices = np.array([[-0.073, -0.085383, -0.025], [0.073, 0.069, 0.025]])
-    # vertices modeling the gripper collision body in homogenous coordinates (N x 4)
-    verts_h = np.hstack((gripper_vertices, np.ones((gripper_vertices.shape[0], 1))))
 
-    # TODO: map the gripper vertices to the world frame
-    world_frame_coords = X_WG.GetAsMatrix4() @ verts_h.T # (4 x 4) x (4 x N) -> 4 x N
-    # world_frame_coords = X_WG.multiply(gripper_vertices.T)
+    # Use our plant to try and solve for IK w/o collisions (using a very restrictive formulation)
+    gripper_frame = get_gripper_frame_from_plant(plant)
+    ik_result = solve_IK(
+        plant,
+        plant_context,
+        X_WG,
+        gripper_frame,
+        q_initial,
+        theta_bound=0.01 * np.pi,
+        pos_tol=0,
+        max_iters=50,  # Limit max iters to solve quickly
+        verbose=False,
+    )
 
+    # Check our IK result and see if we could do it.
+    if ik_result is not None:
+        return True, ik_result
+    else:
+        return False, None
 
-    # TODO: the gripper is collision free if all the vertices are above z=0.
-    # return true if collision free, false otherwise
-    return bool(np.all(world_frame_coords[2, :] > 0))
 
 def get_filtered_grasps(
     candidate_list: List[AntipodeCandidateType],
     antipodal_thresh: float,
-    z_axis_thresh: float,
     max_pt_dist: float,
     min_pt_dist: float,
     X_WO: RigidTransform,
+    plant: MultibodyPlant,
+    q_initial: np.ndarray,
+    plant_context: Context,
 ) -> List[RigidTransform]:
     """
     Return a list of grasps filtered on the following criteria
@@ -182,7 +206,10 @@ def get_filtered_grasps(
         # TODO: map the grasp to the world frame and check if it is collision free.
         # TODO: Actually do this
         X_WG = X_WO @ candidate_grasp
-        if not check_collision_free(X_WG):
+        collision_free_status, grasp_ik_result = check_collision_free(
+            X_WG, plant, q_initial, plant_context
+        )
+        if not collision_free_status:
             collision_counter += 1
             continue
 
@@ -193,21 +220,55 @@ def get_filtered_grasps(
     print(f"{non_antipodal_counter = }")
     print(f"{candidate_grasp_counter = }")
     print(f"{collision_counter = }")
+    print(f"Found {len(filtered_candidates)} possible grasps.")
+
+    # TODO: Sort by grasp closeness to center of mass.
+
     return filtered_candidates
 
+
 def sample_grasp(
-    mesh: trimesh.Trimesh, X_WO: RigidTransform, n_sample_pts: int = 500
+    mesh: trimesh.Trimesh,
+    X_WO: RigidTransform,
+    plant: MultibodyPlant,
+    q_initial: np.ndarray,
+    plant_context: Context,
+    n_sample_pts: int = 500,
+    seed: int | None = None,
 ) -> RigidTransform:
-    colinear_pts = sample_colinear_points(mesh, n_sample_points=n_sample_pts)
+    """
+    Sample a single antipodal grasp from a mesh object.
+
+    :param mesh: Mesh to sample. a grasp on.
+    :type mesh: trimesh.Trimesh
+    :param X_WO: Object transform in the world (if mesh in local coordinates).
+    :type X_WO: RigidTransform
+    :param plant: Plant used for collision checking.
+    :type plant: MultibodyPlant
+    :param q_initial: Current / Initial joint configuration of robot.
+    :type q_initial: np.ndarray
+    :param plant_context: Plant Context
+    :type plant_context: Context
+    :param n_sample_pts: Number of points to sample on mesh. Increases runtime.
+    :type n_sample_pts: int
+    :param seed: Integer seed for grasp sampling.
+    :type seed: int or None
+    :return: X_WG, the world to grasp RigidTransform.
+    :rtype: RigidTransform
+    """
+    colinear_pts = sample_colinear_points(mesh, n_sample_points=n_sample_pts, seed=seed)
     candidate_grasps = get_filtered_grasps(
         colinear_pts,
         antipodal_thresh=-0.95,
-        z_axis_thresh=0.8,
         max_pt_dist=0.08,
         min_pt_dist=0.005,
         X_WO=X_WO,
+        plant=plant,
+        q_initial=q_initial,
+        plant_context=plant_context,
     )
     return candidate_grasps[0]
+
 
 def compute_prepick_pose(X_WG: RigidTransform) -> RigidTransform:
     X_GGprepick = RigidTransform([0, -0.17, 0.0])

@@ -33,6 +33,10 @@ from pydrake.all import (
     Sphere,
     StartMeshcat,
     BezierCurve,
+    SolverOptions,
+    SnoptSolverDetails,
+    SnoptSolver,
+    CommonSolverOption,
     Trajectory,
     RobotDiagram,
     PiecewisePolynomial,
@@ -57,9 +61,16 @@ def solve_IK(
     q_initial: np.ndarray,
     theta_bound: float = 0.01 * np.pi,
     pos_tol: float = 0,
+    raise_error: bool = False,
+    max_iters: int | None = None,
+    verbose: bool = False,
 ) -> np.ndarray | None:
     """
     Version of IK for GCS.
+
+    :param max_iters: Maximum iterations for built-in SNOPT solver that handles IK problems.
+    Reference to documentation found here (section 7.7, "Iterations Limit"): https://web.stanford.edu/group/SOL/guides/sndoc7.pdf#page=74.50.
+    A value of 100 seems to be fast but still solve "easy" IK problems. No iteration limit is specified if not present.
     """
 
     ik = InverseKinematics(plant, plant_context)  # type: ignore
@@ -99,9 +110,28 @@ def solve_IK(
     prog.SetInitialGuess(q_vars, q_initial)
 
     # solve your IK program
-    result = Solve(prog)
+    solve_options = SolverOptions()
+    if max_iters is not None:
+        solve_options.SetOption(SnoptSolver.id(), "Iterations", max_iters)
+
+    result = Solve(prog, solver_options=solve_options)
+    if verbose:
+        print(f"Solver Name: {result.get_solver_id().name()}")
+
+        # Assuming SNOPT Solver Details
+        solver_details = result.get_solver_details()
+        assert isinstance(solver_details, SnoptSolverDetails)
+        elapsed_solver_time = solver_details.solve_time
+        print(f"Took {elapsed_solver_time}s for IK solve.")
+
+        print(f"SNOPT Exit Code: {solver_details.info}")
+
     if not result.is_success():
-        raise RuntimeError("IK did not succeed")
+        if raise_error:
+            raise RuntimeError("IK did not Succeed.")
+
+        # Don't raise an error, just return None.
+        return None
 
     return result.GetSolution(q_vars)
 

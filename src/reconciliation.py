@@ -121,7 +121,10 @@ def can_connect_KDTrees(
 # TODO: Could have GroundedSAM identify a whole bunch of objects and make something similar to this just looking for the top-k connected components.
 # (only really makes sense if they're all masks of the same type ig..., but could pick up 5 books or sumn idk)
 def reconcile_point_clouds(
-    pcs: list[PointCloud], radius: float = 0.01, overlap_thresh: float = 0.2
+    pcs: list[PointCloud],
+    radius: float = 0.01,
+    overlap_thresh: float = 0.2,
+    verbose=False,
 ) -> tuple[list[PointCloud], list[int]]:
     """
     Reconcile Point Clouds from a single GroundedSAM2 query to find the group of points most likely to belong to the target object.
@@ -165,7 +168,8 @@ def reconcile_point_clouds(
     n_components, labels = csgraph.connected_components(
         adj_matrix, directed=False, return_labels=True
     )
-    print(f"{labels = }")
+    if verbose:
+        print(f"{labels = }")
 
     # Looks like an array of [0, 0, 1, 1, 0, 0, 2, 2, ...] saying what connected component
     # each node belongs to. Use np.unique to work with this data in a nicer way.
@@ -182,14 +186,16 @@ def reconcile_point_clouds(
         nodes_in_cc_mask = labels == cc_id
         cc_score = np.sum(pc_sizes[nodes_in_cc_mask])
         cc_scores.append(cc_score)
-        print(f"{cc_id = }")
-        print(f"{cc_score = }")
+        if verbose:
+            print(f"{cc_id = }")
+            print(f"{cc_score = }")
 
     # Find best connected component
     best_cc_idx = np.argmax(cc_scores)
     best_cc = top_ccs[best_cc_idx]
 
-    print(f"{best_cc = }")
+    if verbose:
+        print(f"{best_cc = }")
 
     # Get all the point clouds belonging to that cc
     clouds_in_best_cc_mask = labels == best_cc
