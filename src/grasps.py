@@ -5,13 +5,15 @@ from pydrake.all import (
     Context,
 )
 import trimesh
+from matplotlib import pyplot as plt
 import numpy as np
 from motion_planning import solve_IK
-from helpers import get_gripper_frame_from_plant
+from helpers import get_gripper_frame_from_plant, plot_n_by_3_mat
 from typing import Tuple, List
 
 # Structure: (point_1, point_2, normal_1, normal_2)
 AntipodeCandidateType = Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+AntipodeSelectionType = Tuple[RigidTransform, AntipodeCandidateType]
 
 
 def sample_colinear_points(
@@ -95,6 +97,7 @@ def compute_grasp_from_points(
     R_OG[:, 2] = z_axis_G
 
     # Newly-added: Fixing "squashed" rotation matrices that result for some reason (bad determinant)
+    # TODO: These are mainly just grasps that are doing the top and bottom of a mesh. Might be worth removing this and testing.
     if np.linalg.det(R_OG) < 0.99 or np.linalg.det(R_OG) > 1.01:
         return None
 
@@ -167,7 +170,8 @@ def get_filtered_grasps(
     plant: MultibodyPlant,
     q_initial: np.ndarray,
     plant_context: Context,
-) -> List[RigidTransform]:
+    plot_output: bool = False,
+) -> List[AntipodeSelectionType]:
     """
     Return a list of grasps filtered on the following criteria
     (1) Antipodality: antipodality is a good heuristic for finding grasps with a large total wrench cone
@@ -181,6 +185,7 @@ def get_filtered_grasps(
     candidate_grasp_counter = 0
     collision_counter = 0
     filtered_candidates = []
+    saved_candidates = []  # Extra debug variable
     for candidate in candidate_list:
         # TODO: compute the dot product of the normals.
         # If the points are roughly antipodal, their dot product will be less than the antipodal_thresh.
@@ -213,16 +218,38 @@ def get_filtered_grasps(
             collision_counter += 1
             continue
 
+        if plot_output:
+            saved_candidates.append(candidate)
+
         # TODO: If a candidate passes all three checks, add the grasp in world-frame to `filtered_candidates`
-        filtered_candidates.append(X_WG)
+        filtered_candidates.append([X_WG, candidate])
+
+    if plot_output:
+        # Plot all our saved candidates w/ lines between them.
+        candidate_pts_1 = np.vstack([candidate[0] for candidate in saved_candidates])
+        candidate_pts_2 = np.vstack([candidate[1] for candidate in saved_candidates])
+        plot_n_by_3_mat(candidate_pts_1, num=1, label="Sampled Points")
+        plot_n_by_3_mat(candidate_pts_2, newfig=False, label="Sampled Point Opposites")
+
+        # Get the current 3D Axis
+        ax = plt.gca()
+        for candidate in saved_candidates:
+            # Plot lines between candidate points
+            pt_1 = candidate[0].ravel()
+            pt_2 = candidate[1].ravel()
+            ax.plot(
+                [pt_1[0], pt_2[0]],
+                [pt_1[1], pt_2[1]],
+                [pt_1[2], pt_2[2]],
+                color="b",
+                alpha=0.4,
+            )
 
     print(f"{distance_condition_counter = }")
     print(f"{non_antipodal_counter = }")
     print(f"{candidate_grasp_counter = }")
     print(f"{collision_counter = }")
     print(f"Found {len(filtered_candidates)} possible grasps.")
-
-    # TODO: Sort by grasp closeness to center of mass.
 
     return filtered_candidates
 
@@ -235,6 +262,7 @@ def sample_grasp(
     plant_context: Context,
     n_sample_pts: int = 500,
     seed: int | None = None,
+    plot_output: bool = False,
 ) -> RigidTransform:
     """
     Sample a single antipodal grasp from a mesh object.
@@ -266,8 +294,42 @@ def sample_grasp(
         plant=plant,
         q_initial=q_initial,
         plant_context=plant_context,
+        plot_output=plot_output,
     )
-    return candidate_grasps[0]
+
+    # Sort grasps by how close they are to our object's center of mass.
+    def _grasp_centrality_key(grasp_selection: AntipodeSelectionType) -> float:
+        # Compute grasp position
+        X_WGcandidate, candidate_points = grasp_selection
+        grasp_centroid = (candidate_points[0] + candidate_points[1]) / 2.0
+
+        # ...and compare it to mesh center of mass
+        return float(np.linalg.norm(mesh.center_mass - grasp_centroid))
+
+    # Return grasp that closest to the center of the mesh
+    sorted_grasps = sorted(candidate_grasps, key=_grasp_centrality_key)
+
+    if plot_output:
+        # Display the best grasp and mesh center of mass
+        best_grasp_candidate = sorted_grasps[0][1]
+        plot_n_by_3_mat(
+            np.vstack([mesh.center_mass]),
+            newfig=False,
+            marker="*",
+            s=40,
+            label="Mesh C.O.M.",
+        )
+        plot_n_by_3_mat(
+            np.vstack([best_grasp_candidate[0], best_grasp_candidate[1]]),
+            newfig=False,
+            marker="X",
+            s=80,
+            label="Selected Grasp Candidate",
+        )
+        plt.title("Sampled Grasp Candidates")
+        plt.legend()
+
+    return sorted_grasps[0][0]
 
 
 def compute_prepick_pose(X_WG: RigidTransform) -> RigidTransform:

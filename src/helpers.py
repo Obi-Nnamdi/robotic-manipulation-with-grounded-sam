@@ -32,6 +32,7 @@ from manipulation.station import (
 )
 
 from manipulation.create_sdf_from_mesh import create_sdf_from_mesh
+from matplotlib import pyplot as plt
 
 from pathlib import Path
 
@@ -39,6 +40,24 @@ from manipulation.scenarios import AddWsg
 
 import numpy as np
 import trimesh
+
+
+def plot_n_by_3_mat(points, newfig=True, num=1, marker="o", **plt_kwargs):
+    if newfig:
+        fig = (
+            plt.figure()
+        )  # prevents realloc and memory leaks: https://stackoverflow.com/a/65910539/20791863
+        ax = fig.add_subplot(projection="3d")
+
+    else:
+        ax = plt.gca()
+
+    ax.scatter(points[:, 0], points[:, 1], points[:, 2], marker=marker, **plt_kwargs)
+    plt.xlabel("X")
+    ax.xaxis.set_inverted(True)  # Matches meshcat view better
+    plt.ylabel("Y")
+    ax.yaxis.set_inverted(True)  # Matches meshcat view better
+    ax.set_zlabel("Z")
 
 
 def get_iiwa_q_nominal() -> list[float]:
