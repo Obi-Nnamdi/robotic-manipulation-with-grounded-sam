@@ -22,6 +22,7 @@ from pydrake.all import (
     RigidBodyFrame,
     Frame,
     RigidBody,
+    Rgba,
 )
 
 from manipulation.station import (
@@ -40,6 +41,15 @@ from manipulation.scenarios import AddWsg
 
 import numpy as np
 import trimesh
+
+
+def random_RGBA(seed: int | None = None) -> Rgba:
+    """
+    Uses trimesh to produce a random RGBA color.
+    """
+    if seed is not None:
+        np.random.seed(seed)
+    return Rgba(*trimesh.visual.color.to_float(trimesh.visual.random_color()).tolist())
 
 
 def plot_n_by_3_mat(points, newfig=True, num=1, marker="o", **plt_kwargs):
