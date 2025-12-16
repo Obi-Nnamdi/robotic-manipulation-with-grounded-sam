@@ -184,32 +184,33 @@ def get_filtered_grasps(
     distance_condition_counter = 0
     candidate_grasp_counter = 0
     collision_counter = 0
+    prepick_collision_counter = 0
+
     filtered_candidates = []
     saved_candidates = []  # Extra debug variable
     for candidate in candidate_list:
-        # TODO: compute the dot product of the normals.
+        # compute the dot product of the normals.
         # If the points are roughly antipodal, their dot product will be less than the antipodal_thresh.
         sample_loc, other_sample_loc, sample_normal, other_sample_normal = candidate
         if not (sample_normal.dot(other_sample_normal) < antipodal_thresh):
             non_antipodal_counter += 1
             continue        
 
-        # TODO: compute the distance between the point pairs. check that it is between
+        # compute the distance between the point pairs. check that it is between
         # max_pt_dist and min_pt_dist.
         distance_condition = min_pt_dist <= np.linalg.norm(sample_loc - other_sample_loc) <= max_pt_dist
         if not distance_condition:
             distance_condition_counter += 1
             continue
 
-        # TODO: compute the grasp corresponding to the candidate list
+        # compute the grasp corresponding to the candidate list
         # if the grasp computation fails (returns None), then `continue` to the next candidate
         candidate_grasp = compute_grasp_from_points(candidate)
         if candidate_grasp is None:
             candidate_grasp_counter += 1
             continue
 
-        # TODO: map the grasp to the world frame and check if it is collision free.
-        # TODO: Actually do this
+        # map the grasp to the world frame and check if it is collision free.
         X_WG = X_WO @ candidate_grasp
         collision_free_status, grasp_ik_result = check_collision_free(
             X_WG, plant, q_initial, plant_context
@@ -218,10 +219,20 @@ def get_filtered_grasps(
             collision_counter += 1
             continue
 
+        # Also check if the grasp has a collision-free prepick pose (should be easy).
+        assert grasp_ik_result is not None
+        prepick_collision_free_status, prepick_ik_result = check_collision_free(
+            compute_prepick_pose(X_WG), plant, grasp_ik_result, plant_context
+        )
+
+        if not prepick_collision_free_status:
+            prepick_collision_counter += 1
+            continue
+
         if plot_output:
             saved_candidates.append(candidate)
 
-        # TODO: If a candidate passes all three checks, add the grasp in world-frame to `filtered_candidates`
+        # If a candidate passes all three checks, add the grasp in world-frame to `filtered_candidates`
         filtered_candidates.append([X_WG, candidate])
 
     if plot_output:
@@ -249,6 +260,7 @@ def get_filtered_grasps(
     print(f"{non_antipodal_counter = }")
     print(f"{candidate_grasp_counter = }")
     print(f"{collision_counter = }")
+    print(f"{prepick_collision_counter = }")
     print(f"Found {len(filtered_candidates)} possible grasps.")
 
     return filtered_candidates
