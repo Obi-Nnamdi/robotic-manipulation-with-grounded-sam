@@ -136,6 +136,83 @@ def solve_IK(
     return result.GetSolution(q_vars)
 
 
+def solve_IK_at_pos_looking_at(
+    plant: MultibodyPlant,
+    plant_context: Context,
+    goal_pos: np.ndarray,
+    look_at: np.ndarray,
+    ee_frame: RigidBodyFrame,
+    q_initial: np.ndarray,
+    theta_bound: float = 0.01 * np.pi,
+    pos_tol: float = 0.015,
+) -> np.ndarray | None:
+    """
+    Version of IK for GCS with no orientation constraint, asked to produce a pose that "looks at" the provided lookat vector in world space.
+    Lines up its y-axis with the look-at vector.
+    """
+
+    ik = InverseKinematics(plant, plant_context)  # type: ignore
+    # Add a minimum distance we must keep from all geometries in our environment
+    # (this is to prevent collisions)
+    # use a minimum distance (aka bound in the Drake function args) of 0.001
+    # and an influence_distance_offset of 0.01
+    ik.AddMinimumDistanceLowerBoundConstraint(0.001, influence_distance_offset=0.01)
+
+    # Constrain our end effector (the gripper) to be at the goal position
+    ik.AddPositionConstraint(
+        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos - pos_tol, goal_pos + pos_tol  # type: ignore
+    )
+
+    # Constrain angle between gripper y vector (where it's pointing) and look at direction to be small
+    ik.AddAngleBetweenVectorsConstraint(
+        ee_frame, [0, 1, 0], plant.world_frame(), look_at, 0, theta_bound
+    )
+
+    # get the joint space variables
+    q_vars = ik.q()[:7]
+
+    # get the program from your Inverse Kinematics object
+    prog = ik.prog()
+
+    # add a distance squared cost on the difference
+    # between your initial joint locations and your joint variables
+    prog.AddQuadraticErrorCost(1.0, q_initial, q_vars)
+
+    # set an initial guess for your IK solve to your initial position
+    prog.SetInitialGuess(q_vars, q_initial)
+
+    # solve your IK program
+    result = Solve(prog)
+    if not result.is_success():
+        raise RuntimeError("IK did not succeed")
+
+    return result.GetSolution(q_vars)
+
+
+def solve_IK_at_pos_looking_down(
+    plant: MultibodyPlant,
+    plant_context: Context,
+    goal_pos: np.ndarray,
+    ee_frame: RigidBodyFrame,
+    q_initial: np.ndarray,
+    theta_bound: float = 0.01 * np.pi,
+    pos_tol: float = 0.015,
+) -> np.ndarray | None:
+    """
+    Version of IK for GCS with no orientation constraint, asked to produce a pose that points downward on the z axis.
+    """
+    return solve_IK_at_pos_looking_at(
+        plant,
+        plant_context,
+        goal_pos,
+        [0, 0, -1],  # Down on the world Z axis
+        ee_frame,
+        q_initial,
+        theta_bound,
+        pos_tol,
+    )
+
+
 # Using GCS.
 def solve_IK_position(
     plant: MultibodyPlant,
