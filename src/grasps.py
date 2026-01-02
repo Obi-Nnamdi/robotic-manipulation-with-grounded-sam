@@ -74,7 +74,9 @@ def compute_grasp_from_points(
     x_axis_G = sample_normal.ravel()
 
     # if the x-axis of frame G is parallel to the frame O z-axis, return None
-    if (abs(np.dot(x_axis_G, z_axis_O)) == 1):
+    # TODO: These are mainly just grasps that are doing the top and bottom of a mesh.
+    # Might be worth removing this and testing.
+    if np.isclose(abs(np.dot(x_axis_G, z_axis_O)), 1, atol=5e-2):
         return None
 
     # the y-axis of frame G should point along the -z axis of the O, such
@@ -95,12 +97,6 @@ def compute_grasp_from_points(
     R_OG[:, 0] = x_axis_G
     R_OG[:, 1] = y_axis_G
     R_OG[:, 2] = z_axis_G
-
-    # Newly-added: Fixing "squashed" rotation matrices that result for some reason (bad determinant)
-    # TODO: These are mainly just grasps that are doing the top and bottom of a mesh.
-    # Might be worth removing this and testing.
-    if np.linalg.det(R_OG) < 0.99 or np.linalg.det(R_OG) > 1.01:
-        return None
 
     R_OG = RotationMatrix(R_OG)
 
