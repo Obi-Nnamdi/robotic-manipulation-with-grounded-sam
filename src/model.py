@@ -1,3 +1,18 @@
+from pydrake.all import (
+    DiagramBuilder,
+    Simulator,
+    StartMeshcat,
+    RobotDiagram,
+    Diagram,
+    PointCloud,
+    RgbdSensor,
+    RigidTransform,
+    CameraInfo,
+    ImageDepth32F,
+    Context,
+)
+
+
 import argparse
 import os
 import sys
@@ -12,6 +27,7 @@ from pathlib import Path
 from supervision.draw.color import ColorPalette
 from PIL import Image
 from dataclasses import astuple, dataclass
+from helpers import convert_depth_img_to_pc
 
 # SELF-ADDED: Add grounding dino folder at the beginning of system path to get proper imports
 # Source - https://stackoverflow.com/a/77046671
@@ -261,6 +277,56 @@ def run_grounded_model_on_batch_images(
     return GroundedSAMBatchedResults(
         masks, scores, logits, input_box_batch, results, images
     )
+
+
+def convert_grounded_SAM_output_to_masked_pcs(
+    camera_names: list[str],
+    model_results: list[GroundedSAMResults | None],
+    station: RobotDiagram,
+    root_context: Context,
+) -> dict[str, PointCloud]:
+    """
+    Convert Grounded SAM Results from multiple cameras into a dictionary from cameras
+    to Drake Point Clouds of the GroundedSAM mask in world space.
+    """
+    cam_point_clouds: dict[str, PointCloud] = {}
+    station_context = station.GetMyContextFromRoot(root_context)
+
+    for cam, result in zip(camera_names, model_results):
+        if result is None:
+            continue
+        # Get camera pose
+        camera_system = station.GetSubsystemByName(f"rgbd_sensor_{cam}")
+        assert isinstance(camera_system, RgbdSensor)
+        camera_context = camera_system.GetMyContextFromRoot(root_context)
+        camera_pose = camera_system.body_pose_in_world_output_port().Eval(
+            camera_context
+        )
+        assert isinstance(camera_pose, RigidTransform)
+
+        # Get depth image
+        depth_image = station.GetOutputPort(f"{cam}.depth_image").Eval(station_context)
+        assert isinstance(depth_image, ImageDepth32F)
+
+        camera_info = (
+            camera_system.GetDepthRenderCamera(camera_context).core().intrinsics()
+        )
+        assert isinstance(camera_info, CameraInfo)
+
+        # Get each mask from our result if there are multiple
+        if len(result.masks.shape) == 4:
+            # More than one mask (shape is n x (1, 480, 680))
+            all_picture_masks = list(result.masks)  # list over first axis (1, 480, 680)
+        else:
+            all_picture_masks = [result.masks]
+
+        # Convert all our masks to point clouds and name them based on our camera
+        for i, mask in enumerate(all_picture_masks):
+            cam_point_clouds[f"{cam}_{i}"] = convert_depth_img_to_pc(
+                camera_info, camera_pose, depth_image, np.squeeze(mask)
+            )
+
+    return cam_point_clouds
 
 
 def visualize_grounded_sam_results_single_image(

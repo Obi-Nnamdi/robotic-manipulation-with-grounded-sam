@@ -19,7 +19,8 @@ directives:
 
 - add_model:
     name: iiwa
-    file: package://drake_models/iiwa_description/sdf/iiwa7_no_collision.sdf
+    # file: package://drake_models/iiwa_description/sdf/iiwa7_no_collision.sdf
+    file: "file:///Users/nnamdiobi/Desktop/Grad School Stuff/2025-2026/Semester 1/6.4212 Robotic Manipulation/Final Project/code/src/assets/iiwa7_with_modified_box_collision.sdf"
     default_joint_positions:
         iiwa_joint_1: [0]
         iiwa_joint_2: [0.1]

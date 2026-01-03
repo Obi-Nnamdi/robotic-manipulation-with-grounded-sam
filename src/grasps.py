@@ -62,9 +62,11 @@ def sample_colinear_points(
 
 def compute_grasp_from_points(
     antipodal_pt: AntipodeCandidateType,
+    x_axis_rotation: float = 0,
 ) -> RigidTransform | None:
     """
     Given the tuple of antipodal points and their normals on the object O, compute the grasp X_OG.
+    :param x_axis_rotation: Rotation of the grasp candidate (in radians) around the x-axis (0 starts the grasp with y-axis pointing downwards)
     """
     z_axis_O = np.array([0.0, 0.0, 1.0])
 
@@ -100,18 +102,21 @@ def compute_grasp_from_points(
 
     R_OG = RotationMatrix(R_OG)
 
-    # define p_OG_O by computing the median of the two colinear points.
-    p_OG_O = np.median(np.vstack((sample_loc, other_sample_loc)), axis=0)
-
-    # define the transform X_OG, then add an offset of -0.1m in the y-axis to account for finger length
-    # return the resulting transform
-    X_OG = RigidTransform(R_OG, p_OG_O)
+    # Incorporate the specified x-axis rotation on this gripper
+    R_OG = R_OG.multiply(RotationMatrix.MakeXRotation(x_axis_rotation))
 
     # TODO: Produce a few grasp candidates with random rotations on the (y-axis) so we're always
     # picking it up in an aligned way (alternate b/t cardinal directions)
     # Should be able to solve for pick and pre-pick poses for the configuration.
     # Wonder if I could directly optimize for the best gripper rotation?
     # Check out the class for minimum_distance_lb_constraint: https://drake.mit.edu/pydrake/pydrake.multibody.inverse_kinematics.html#pydrake.multibody.inverse_kinematics.MinimumDistanceLowerBoundConstraint
+
+    # define p_OG_O by computing the median of the two colinear points.
+    p_OG_O = np.median(np.vstack((sample_loc, other_sample_loc)), axis=0)
+
+    # define the transform X_OG, then add an offset of -0.1m in the y-axis to account for finger length
+    # return the resulting transform
+    X_OG = RigidTransform(R_OG, p_OG_O)
 
     # Offset
     offset = [0, -0.1, 0]
@@ -127,6 +132,7 @@ def check_collision_free(
     plant: MultibodyPlant,
     q_initial: np.ndarray,
     plant_context: Context,
+    max_iters=50,
 ) -> tuple[bool, np.ndarray | None]:
     """
     Checks if it is possible to form an IK configuration with the gripper pose that doesn't collide with the world.
@@ -147,7 +153,7 @@ def check_collision_free(
         q_initial,
         theta_bound=0.01 * np.pi,
         pos_tol=0,
-        max_iters=50,  # Limit max iters to solve quickly
+        max_iters=max_iters,  # Limit max iters to solve quickly
         verbose=False,
     )
 
@@ -205,37 +211,48 @@ def get_filtered_grasps(
             distance_condition_counter += 1
             continue
 
-        # compute the grasp corresponding to the candidate list
-        # if the grasp computation fails (returns None), then `continue` to the next candidate
-        candidate_grasp = compute_grasp_from_points(candidate)
-        if candidate_grasp is None:
-            candidate_grasp_counter += 1
-            continue
+        # To facilitate grasps that are not just "top down", try a few rotations around the x-axis (left and right side)
+        # The priority is to grab an object from the top before anything else.
+        # Note that we never try and grasp an object from the bottom.
+        # TODO: Could also be done with a while loop and randomly generated x rotations, but
+        # this is a simpler solution for now.
+        # TODO: Make more efficient? Takes around 2.8 seconds for 500 iters of the main function.
+        x_rot_candidates = [0, np.pi / 2, -np.pi / 2]
+        for x_rotation in x_rot_candidates:
+            # compute the grasp corresponding to the candidate list
+            # if the grasp computation fails (returns None), then `continue` to the next candidate
+            candidate_grasp = compute_grasp_from_points(
+                candidate, x_axis_rotation=x_rotation
+            )
+            if candidate_grasp is None:
+                candidate_grasp_counter += 1
+                continue
 
-        # map the grasp to the world frame and check if it is collision free.
-        X_WG = X_WO @ candidate_grasp
-        collision_free_status, grasp_ik_result = check_collision_free(
-            X_WG, plant, q_initial, plant_context
-        )
-        if not collision_free_status:
-            collision_counter += 1
-            continue
+            # map the grasp to the world frame and check if it is collision free.
+            X_WG = X_WO @ candidate_grasp
+            collision_free_status, grasp_ik_result = check_collision_free(
+                X_WG, plant, q_initial, plant_context
+            )
+            if not collision_free_status:
+                collision_counter += 1
+                continue
 
-        # Also check if the grasp has a collision-free prepick pose (should be easy).
-        assert grasp_ik_result is not None
-        prepick_collision_free_status, prepick_ik_result = check_collision_free(
-            compute_prepick_pose(X_WG), plant, grasp_ik_result, plant_context
-        )
+            # Also check if the grasp has a collision-free prepick pose (should be easy).
+            assert grasp_ik_result is not None
+            prepick_collision_free_status, prepick_ik_result = check_collision_free(
+                compute_prepick_pose(X_WG), plant, grasp_ik_result, plant_context
+            )
 
-        if not prepick_collision_free_status:
-            prepick_collision_counter += 1
-            continue
+            if not prepick_collision_free_status:
+                prepick_collision_counter += 1
+                continue
 
-        if plot_output:
-            saved_candidates.append(candidate)
+            if plot_output:
+                saved_candidates.append(candidate)
 
-        # If a candidate passes all three checks, add the grasp in world-frame to `filtered_candidates`
-        filtered_candidates.append([X_WG, candidate])
+            # Successful grasp.
+            filtered_candidates.append([X_WG, candidate])
+            break  # don't add multiple x_rotations of the same grasp location
 
     if plot_output:
         # Plot all our saved candidates w/ lines between them.

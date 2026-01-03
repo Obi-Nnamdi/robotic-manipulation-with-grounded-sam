@@ -87,6 +87,7 @@ def solve_IK(
     )
 
     # Constrain rotation
+    # TODO: Do with cost?
     ik.AddOrientationConstraint(
         ee_frame,
         RotationMatrix(),
