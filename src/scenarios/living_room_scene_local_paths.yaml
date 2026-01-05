@@ -6,7 +6,7 @@
 # Some drake documentation on parsing YAML Files: https://drake.mit.edu/pydrake/pydrake.multibody.parsing.html#module-pydrake.multibody.parsing
 directives:
 
-# Why am I doing this? It's to get around an issue that happens because quaternion_floating joints
+# Why am I creating this world_origin frame? It's to get around an issue that happens because quaternion_floating joints
 # for non-welded free-body objects aren't created until the "finalize" function is created,
 # (i.e. they have their default_free_body_pose depend on just "world")
 # and by then it's too late to edit them while building.
