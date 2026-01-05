@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Literal
 
 import time
 import numpy as np
@@ -64,6 +64,7 @@ def solve_IK(
     raise_error: bool = False,
     max_iters: int | None = None,
     verbose: bool = False,
+    mode: Literal["finger_priority", "gripper_priority"] = "finger_priority",
 ) -> np.ndarray | None:
     """
     Version of IK for GCS.
@@ -71,6 +72,10 @@ def solve_IK(
     :param max_iters: Maximum iterations for built-in SNOPT solver that handles IK problems.
     Reference to documentation found here (section 7.7, "Iterations Limit"): https://web.stanford.edu/group/SOL/guides/sndoc7.pdf#page=74.50.
     A value of 100 seems to be fast but still solve "easy" IK problems. No iteration limit is specified if not present.
+
+    :param mode: Set the mode of the IK solve:
+        `finger_priority`: prioritize keeping the finger location in its original location while allowing the gripper body to move and rotate on the x-axis.
+        `gripper_priority`: Keep the gripper's specified position and orientation as much as possible (more restrictive).
     """
 
     ik = InverseKinematics(plant, plant_context)  # type: ignore
@@ -80,21 +85,47 @@ def solve_IK(
     # and an influence_distance_offset of 0.01
     ik.AddMinimumDistanceLowerBoundConstraint(0.001, influence_distance_offset=0.01)
 
-    goal_pos = X_WG_target.translation()
-    # Constrain our end effector (the gripper) to be at the goal position
-    ik.AddPositionConstraint(
-        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos - pos_tol, goal_pos + pos_tol  # type: ignore
-    )
+    if mode == "finger_priority":
+        # Constrain x axis rotation, leaving other axes free to rotate in a plane:
+        xaxis_WG = X_WG_target.rotation().matrix()[:, 0]
+        ik.AddAngleBetweenVectorsConstraint(
+            ee_frame, [1, 0, 0], plant.world_frame(), xaxis_WG, 0, theta_bound
+        )
 
-    # Constrain rotation
-    # TODO: Do with cost?
-    ik.AddOrientationConstraint(
-        ee_frame,
-        RotationMatrix(),
-        plant.world_frame(),
-        X_WG_target.rotation(),
-        theta_bound,
-    )
+        # Add an orientation cost to the other axes
+        ik.AddOrientationCost(
+            ee_frame, RotationMatrix(), plant.world_frame(), X_WG_target.rotation(), 1.0
+        )
+
+        # At the same time, constrain the finger location to be as close to the specified one
+        p_gripper_finger = [0, 0.1, 0]  # hardcoded from `compute_grasp_from_points`
+        X_GFinger = RigidTransform(p_gripper_finger)
+        X_WFinger: RigidTransform = X_WG_target @ X_GFinger
+        assert isinstance(X_WFinger, RigidTransform)
+
+        ik.AddPositionConstraint(
+            ee_frame,
+            p_gripper_finger,
+            plant.world_frame(),
+            X_WFinger.translation() - pos_tol,
+            X_WFinger.translation() + pos_tol,
+        )
+    elif mode == "gripper_priority":
+        # Want the gripper to be as close to its specified position as possible:
+        goal_pos = X_WG_target.translation()
+        # Constrain our end effector (the gripper) to be at the goal position
+        ik.AddPositionConstraint(
+            ee_frame, [0, 0, 0], plant.world_frame(), goal_pos - pos_tol, goal_pos + pos_tol  # type: ignore
+        )
+
+        # Constrain rotation
+        ik.AddOrientationConstraint(
+            ee_frame,
+            RotationMatrix(),
+            plant.world_frame(),
+            X_WG_target.rotation(),
+            theta_bound,
+        )
 
     # get the joint space variables
     q_vars = ik.q()[:7]

@@ -9,11 +9,14 @@ from matplotlib import pyplot as plt
 import numpy as np
 from motion_planning import solve_IK
 from helpers import get_gripper_frame_from_plant, plot_n_by_3_mat
-from typing import Tuple, List
+from typing import Tuple, List, Literal
 
 # Structure: (point_1, point_2, normal_1, normal_2)
 AntipodeCandidateType = Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
-AntipodeSelectionType = Tuple[RigidTransform, AntipodeCandidateType]
+# Structure: (X_WGactual, AntipodeCandidateType, q_grasp, q_prepick)
+AntipodeSelectionType = Tuple[
+    RigidTransform, AntipodeCandidateType, np.ndarray, np.ndarray
+]
 
 
 def sample_colinear_points(
@@ -133,6 +136,7 @@ def check_collision_free(
     q_initial: np.ndarray,
     plant_context: Context,
     max_iters=50,
+    mode: Literal["finger_priority", "gripper_priority"] = "finger_priority",
 ) -> tuple[bool, np.ndarray | None]:
     """
     Checks if it is possible to form an IK configuration with the gripper pose that doesn't collide with the world.
@@ -155,6 +159,7 @@ def check_collision_free(
         pos_tol=0,
         max_iters=max_iters,  # Limit max iters to solve quickly
         verbose=False,
+        mode=mode,
     )
 
     # Check our IK result and see if we could do it.
@@ -231,7 +236,7 @@ def get_filtered_grasps(
             # map the grasp to the world frame and check if it is collision free.
             X_WG = X_WO @ candidate_grasp
             collision_free_status, grasp_ik_result = check_collision_free(
-                X_WG, plant, q_initial, plant_context
+                X_WG, plant, q_initial, plant_context, mode="finger_priority"
             )
             if not collision_free_status:
                 collision_counter += 1
@@ -239,9 +244,22 @@ def get_filtered_grasps(
 
             # Also check if the grasp has a collision-free prepick pose (should be easy).
             assert grasp_ik_result is not None
+
+            # Get the actual solved for X_WG after IK adjustments
+            plant.SetPositions(plant_context, grasp_ik_result)
+            gripper_frame = get_gripper_frame_from_plant(plant)
+            X_WGactual = gripper_frame.CalcPoseInWorld(plant_context)
+            plant.SetPositions(plant_context, q_initial)  # Reset positions
+
             prepick_collision_free_status, prepick_ik_result = check_collision_free(
-                compute_prepick_pose(X_WG), plant, grasp_ik_result, plant_context
+                compute_prepick_pose(X_WGactual),
+                plant,
+                grasp_ik_result,
+                plant_context,
+                mode="finger_priority",
             )
+
+            # TODO: Adjust gripper code to account for offsets in finger location based on x-axis rotation
 
             if not prepick_collision_free_status:
                 prepick_collision_counter += 1
@@ -251,7 +269,9 @@ def get_filtered_grasps(
                 saved_candidates.append(candidate)
 
             # Successful grasp.
-            filtered_candidates.append([X_WG, candidate])
+            filtered_candidates.append(
+                [X_WGactual, candidate, grasp_ik_result, prepick_ik_result]
+            )
             break  # don't add multiple x_rotations of the same grasp location
 
     if plot_output:
@@ -294,7 +314,7 @@ def sample_grasp(
     n_sample_pts: int = 500,
     seed: int | None = None,
     plot_output: bool = False,
-) -> RigidTransform:
+) -> AntipodeSelectionType:
     """
     Sample a single antipodal grasp from a mesh object.
 
@@ -331,7 +351,7 @@ def sample_grasp(
     # Sort grasps by how close they are to our object's center of mass.
     def _grasp_centrality_key(grasp_selection: AntipodeSelectionType) -> float:
         # Compute grasp position
-        X_WGcandidate, candidate_points = grasp_selection
+        _, candidate_points, _, _ = grasp_selection
         grasp_centroid = (candidate_points[0] + candidate_points[1]) / 2.0
 
         # ...and compare it to mesh center of mass
@@ -360,7 +380,7 @@ def sample_grasp(
         plt.title("Sampled Grasp Candidates")
         plt.legend()
 
-    return sorted_grasps[0][0]
+    return sorted_grasps[0]
 
 
 def compute_prepick_pose(X_WG: RigidTransform) -> RigidTransform:
