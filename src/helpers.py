@@ -22,8 +22,16 @@ from pydrake.all import (
     RigidBodyFrame,
     Frame,
     RigidBody,
+    CollisionChecker,
+    SceneGraphCollisionChecker,
+    CollisionCheckerParams,
     Rgba,
+    Role,
+    RobotDiagramBuilder,
+    FindResourceOrThrow,
 )
+
+from pydrake.planning import MakeBodyShapeDescription
 
 from manipulation.station import (
     LoadScenario,
@@ -353,6 +361,9 @@ def create_living_room_scene(
                 )
             )
 
+    def _prebuild_callback():
+        pass
+
     station = MakeHardwareStation(
         scenario,
         meshcat=meshcat,
@@ -529,3 +540,56 @@ def copy_object_positions_from_plant(
                     # Remove the old joint, add the new one
                     child_plant.RemoveJoint(child_joint_instance)
                     child_plant.WeldFrames(parent_frame, child_frame, X_PC_teacher)
+
+
+def get_iiwa_model_instance_index(plant: MultibodyPlant) -> ModelInstanceIndex:
+    return plant.GetModelInstanceByName("iiwa")
+
+
+# TODO: Test function, not really meant to be used. Raises an error currently.
+def create_collision_checker_from_plant(
+    plant: MultibodyPlant, plant_context: Context
+) -> CollisionChecker:
+    """Bad function."""
+
+    inspector = plant.EvalSceneGraphInspector(plant_context)
+    geometry_ids = inspector.GetAllGeometryIds(Role.kProximity)
+    body_descriptions = [
+        MakeBodyShapeDescription(plant, plant_context, geo_id)
+        for geo_id in geometry_ids
+    ]
+    for geometry in geometry_ids:
+        print(inspector.GetName(geometry))
+        desc = MakeBodyShapeDescription(plant, plant_context, geometry)
+        print(f"{desc.body_name() = }")
+        print(f"{desc.shape() = }")
+
+    checker = CollisionChecker()
+    checker.AddCollisionShapes("plant_env", body_descriptions)
+    return checker
+
+
+def create_collision_checker_from_station(
+    station: RobotDiagram,
+    env_collision_padding: float = 0.0,
+    self_collision_padding: float = 0.0,
+    edge_step_size: float = 0.01,
+) -> SceneGraphCollisionChecker:
+    """
+    Create a SceneGraphCollisionChecker from a top-level Robot Diagram.
+
+    :param station: RobotDiagram describing Scene. It must be a ROOT DIAGRAM, so
+    do not build the additional top-level diagram from MakeHardwareStation.
+    :type station: RobotDiagram
+    :return: Collision Checker for the scene.
+    :rtype: SceneGraphCollisionChecker
+    """
+    # from https://stackoverflow.com/questions/76815341/can-the-scenegraphcollisionchecker-add-permanent-collision-filters-to-the-scene
+    params = CollisionCheckerParams(
+        model=station,
+        robot_model_instances=[get_iiwa_model_instance_index(station.plant())],
+        env_collision_padding=env_collision_padding,
+        self_collision_padding=self_collision_padding,
+        edge_step_size=edge_step_size,
+    )
+    return SceneGraphCollisionChecker(params)
