@@ -1,33 +1,5 @@
 from pydrake.all import (
-    DiagramBuilder,
-    Simulator,
-    StartMeshcat,
-    RobotDiagram,
-    Diagram,
     PointCloud,
-    RgbdSensor,
-    RigidTransform,
-    ImageRgba8U,
-    CameraInfo,
-    ImageDepth32F,
-    Context,
-    MultibodyPlant,
-    Meshcat,
-    Parser,
-    QuaternionFloatingJoint,
-    PrismaticJoint,
-    ModelInstanceIndex,
-    WeldJoint,
-    RotationMatrix,
-    Frame,
-    RigidBody,
-)
-
-from manipulation.station import (
-    LoadScenario,
-    MakeHardwareStation,
-    AddPointClouds,
-    AppendDirectives,
 )
 
 from scipy.spatial import KDTree
@@ -35,11 +7,6 @@ from scipy.sparse import csgraph
 
 from helpers import convert_drake_pc_to_trimesh_pc, convert_trimesh_pc_to_drake_pc
 
-from manipulation.create_sdf_from_mesh import create_sdf_from_mesh
-
-from pathlib import Path
-
-from manipulation.scenarios import AddWsg
 
 import numpy as np
 import trimesh

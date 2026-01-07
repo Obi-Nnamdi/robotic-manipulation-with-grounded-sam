@@ -51,11 +51,17 @@ from pydrake.all import (
     IrisZoOptions,
     IrisNp2,
     IrisZo,
+    CollisionCheckerParams,
+    ModelInstanceIndex,
 )
 
 from manipulation.meshcat_utils import AddMeshcatTriad, PublishPositionTrajectory
 from manipulation import running_as_notebook
-from helpers import create_living_room_scene, get_gripper_frame_from_plant
+from helpers import (
+    create_living_room_scene,
+    get_gripper_frame_from_plant,
+    get_iiwa_model_instance_index,
+)
 
 from pydrake.planning import GcsTrajectoryOptimization
 
@@ -252,53 +258,6 @@ def solve_IK_at_pos_looking_down(
         pos_tol,
     )
 
-
-# Using GCS.
-def solve_IK_position(
-    plant: MultibodyPlant,
-    plant_context: Context,
-    goal_pos: np.ndarray,
-    ee_frame: RigidBodyFrame,
-    q_initial: np.ndarray,
-) -> np.ndarray | None:
-    """
-    Version of IK for GCS with no orientation constraint.
-    """
-
-    ik = InverseKinematics(plant, plant_context)  # type: ignore
-    # Add a minimum distance we must keep from all geometries in our environment
-    # (this is to prevent collisions)
-    # use a minimum distance (aka bound in the Drake function args) of 0.001
-    # and an influence_distance_offset of 0.01
-    ik.AddMinimumDistanceLowerBoundConstraint(0.001, influence_distance_offset=0.01)
-
-    # Constrain our end effector (the gripper) to be at the goal position
-    ik.AddPositionConstraint(
-        ee_frame, [0, 0, 0], plant.world_frame(), goal_pos, goal_pos  # type: ignore
-    )
-
-    # get the joint space variables
-    q_vars = ik.q()[:7]
-
-    # get the program from your Inverse Kinematics object
-    prog = ik.prog()
-
-    # add a distance squared cost on the difference
-    # between your initial joint locations and your joint variables
-    # Hint: use AddQuadraticErrorCost
-    prog.AddQuadraticErrorCost(1.0, q_initial, q_vars)
-
-    # set an initial guess for your IK solve to your initial position
-    prog.SetInitialGuess(q_vars, q_initial)
-
-    # solve your IK program
-    result = Solve(prog)
-    if not result.is_success():
-        raise RuntimeError("IK did not succeed")
-
-    return result.GetSolution(q_vars)
-
-
 def solve_ik_for_pose(
     plant: MultibodyPlant,
     X_WG_target: RigidTransform,
@@ -409,9 +368,6 @@ def create_iris_np2_region(
         starting_ellipsoid_radius, q_seed
     )
 
-    if configuration_obstacles is None:
-        configuration_obstacles = []
-
     # TODO: Support custom domains with c-space collision obstacles.
     domain = make_joint_limit_bounding_box(collision_checker.model().plant())
 
@@ -452,6 +408,44 @@ def create_iris_region(
 
     # perform IRIS
     return IrisNp(plant, plant_context, iris_options)
+
+
+def create_collision_checker_from_station(
+    station: RobotDiagram,
+    env_collision_padding: float = 0.0,
+    self_collision_padding: float = 0.0,
+    edge_step_size: float = 0.01,
+    additional_robot_model_instances: List[ModelInstanceIndex] | None = None,
+) -> SceneGraphCollisionChecker:
+    """
+    Create a SceneGraphCollisionChecker from a top-level Robot Diagram.
+
+    :param station: RobotDiagram describing Scene. It must be a ROOT DIAGRAM, so
+    do not build the additional top-level diagram from MakeHardwareStation.
+    :type station: RobotDiagram
+    :param additional_robot_model_instances: Additional model instances to consider as the "robot" when doing collision checking.
+    Useful when using a convex hull parented to the robot and ensuring it doesn't crash into anything, for example.
+    :return: Collision Checker for the scene.
+    :rtype: SceneGraphCollisionChecker
+    """
+    # from https://stackoverflow.com/questions/76815341/can-the-scenegraphcollisionchecker-add-permanent-collision-filters-to-the-scene
+
+    # Gripper AND Iiwa body are always part of the robot.
+    robot_model_instances = [
+        get_iiwa_model_instance_index(station.plant()),
+        get_gripper_frame_from_plant(station.plant()).model_instance(),
+    ]
+    if additional_robot_model_instances is not None:
+        robot_model_instances.extend(additional_robot_model_instances)
+
+    params = CollisionCheckerParams(
+        model=station,
+        robot_model_instances=robot_model_instances,
+        env_collision_padding=env_collision_padding,
+        self_collision_padding=self_collision_padding,
+        edge_step_size=edge_step_size,
+    )
+    return SceneGraphCollisionChecker(params)
 
 
 def gcs_trajopt_from_start_to_goal(
