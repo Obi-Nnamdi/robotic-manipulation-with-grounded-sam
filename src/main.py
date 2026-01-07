@@ -6,7 +6,6 @@ from pydrake.all import (
     StartMeshcat,
     PointCloud,
     RigidTransform,
-    ImageRgba8U,
     Sphere,
     Rgba,
     Concatenate,
@@ -19,6 +18,9 @@ from pydrake.all import (
 from manipulation.meshcat_utils import AddMeshcatTriad
 
 from manipulation import running_as_notebook
+
+import logging
+import sys
 
 from model import (
     create_grounded_SAM_model,
@@ -33,6 +35,7 @@ from helpers import (
     create_living_room_scene,
     create_welded_living_room_scene,
     create_convex_hull_sdf,
+    get_all_camera_images,
     get_gripper_frame_from_plant,
     get_iiwa_q_nominal,
     random_RGBA,
@@ -63,13 +66,55 @@ import os
 from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
-from PIL import Image
+
+
+def setup_grounded_sam():
+    sam2_checkpoint = "./Grounded_SAM_2/checkpoints/sam2.1_hiera_tiny.pt"
+    sam2_model_cfg = "configs/sam2.1/sam2.1_hiera_t.yaml"
+    # Switched to "base" from "tiny" model, seems to work slightly better.
+    grounding_model = "IDEA-Research/grounding-dino-base"
+
+    device = "mps"  # M1 Mac Metal Performance Shader acceleration
+    grounded_sam_context = create_grounded_SAM_model(
+        sam2_checkpoint=sam2_checkpoint,
+        sam2_model_cfg=sam2_model_cfg,
+        grounding_model=grounding_model,
+        device=device,
+    )
+
+    return grounded_sam_context
+
 
 DEBUG = True
+DEBUG_SAVE_DIR = Path("./media/debug")
+os.makedirs(DEBUG_SAVE_DIR, exist_ok=True)
 
 # For Mac, add our homebrew folder to the PATH (needed for pydot render diagrams)
 current_path = os.environ["PATH"]
 os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
+
+# SETUP LOGGING
+# Log to both console and a log file.
+
+# Create logger
+logger = logging.getLogger(__name__)
+logging.basicConfig(
+    filename=DEBUG_SAVE_DIR / "main_log.log",
+    format="%(asctime)s [%(name)s: %(levelname)s] %(message)s (Line %(lineno)d)",
+    datefmt="%m/%d/%Y %I:%M:%S %p",
+    encoding="utf-8",
+    filemode="w",
+    level=logging.DEBUG,
+)
+
+stream_handler = logging.StreamHandler(sys.stdout)
+consoleLogFormatter = logging.Formatter(
+    "%(asctime)s [%(name)s: %(levelname)s] %(message)s (Line %(lineno)d)",
+    datefmt="%I:%M:%S %p",
+)
+stream_handler.setFormatter(consoleLogFormatter)
+stream_handler.setLevel(logging.INFO)  # What level do we want to see?
+logging.getLogger().addHandler(stream_handler)
 
 # %% [markdown]
 # ### Meshcat Visualization
@@ -79,101 +124,55 @@ os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
 # %%
 # Start meshcat for visualization
 meshcat = StartMeshcat()
-print("Click the link above to open Meshcat in your browser!")
+logger.debug("Click the link above to open Meshcat in your browser!")
 
-# %% [markdown]
+
+# Create media folder
+if not os.path.exists("./media"):
+    logger.debug("Creating Media Directory")
+    os.mkdir("./media")
+
 # ### Creating Living Room and Publishing Context
-
-# %%
-meshcat.Delete()
+logger.info("Creating Standard Living Room Scene")
 
 builder, station = create_living_room_scene(meshcat, add_point_clouds=True)
-
 diagram = builder.Build()
 
-# publish the diagram with some default context
+logger.debug("Publishing Living Room Scene to Meshcat")
 context = diagram.CreateDefaultContext()
 diagram.ForcedPublish(context)
 
+plant = station.plant()
+plant_context = plant.GetMyContextFromRoot(context)
 
-# %% [markdown]
-# # Getting Camera RGB Images for Segmentation
-#
+logger.info("Initializing Perception Model")
 
-# %%
-# Create media directory to store our images in
-if not os.path.exists("./media"):
-    os.mkdir("./media")
 
-# %%
+# Set up model
+grounded_sam_context = setup_grounded_sam()
+
+# Render Images from Cameras
+logger.info("Rendering Scene Images")
+
 cameras = ["camera0", "camera1", "camera2", "camera3"]
 station_context = diagram.GetSubsystemContext(station, context)
-camera_images = []
-
-fig, axes = plt.subplots(
-    1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
+camera_images = get_all_camera_images(
+    station,
+    station_context,
+    cameras,
+    DEBUG,
+    DEBUG_SAVE_DIR / "camera_rgb_image_plot.png",
 )
 
-
-for ax, cam in zip(axes, cameras):
-    img = station.GetOutputPort(f"{cam}.rgb_image").Eval(station_context)
-    # Type checking
-    assert isinstance(img, ImageRgba8U)
-
-    arr = np.array(img.data, copy=False).reshape(img.height(), img.width(), -1)
-
-    # Plot Image
-    im = ax.imshow(arr)
-    ax.set_title(f"{cam} rgb image")
-    ax.axis("off")
-
-    # Save Image
-    pil_image = Image.fromarray(arr)
-    camera_images.append(
-        pil_image.convert("RGB")
-    )  # Properly format things to prevent them from breaking later
-    pil_image.save(f"{Path.cwd()}/media/{cam}_rgb_image.png")
-
-if running_as_notebook:
-    plt.show()
-
-# %% [markdown]
-# # Running Perception Model on Cameras and Segmenting Out Point Clouds
-#
-# Multiple ideas: Segment out a point cloud by making a "color image" with the mask image, then go through and filter out the points that are white?
-#
-# Documentation for [DepthImageToPointCloud](https://github.com/RobotLocomotion/drake/blob/master/perception/depth_image_to_point_cloud.cc) will be helpful. The function "DoConvert" has all the logic I need I think.
-
-# %% [markdown]
-# ## Running Perception Model
-
-# %%
 # Reset robot configuration (do in actual Python file code)
-# q_nominal = get_iiwa_q_nominal()
+q_nominal = get_iiwa_q_nominal()
+SetStationConfiguration(q_nominal, 0, plant_context, plant)
+diagram.ForcedPublish(context)
+logger.debug(f"Reset Robot Config to {q_nominal}")
 
-# SetStationConfiguration(q_nominal, 0, plant_context, plant)
-# diagram.ForcedPublish(context)
 
-# %% [markdown]
-# ### Set Up
-
-# %%
-# Set up model
-sam2_checkpoint = "./Grounded_SAM_2/checkpoints/sam2.1_hiera_tiny.pt"
-sam2_model_cfg = "configs/sam2.1/sam2.1_hiera_t.yaml"
-# Switched to "base" from "tiny" model, seems to work slightly better.
-grounding_model = "IDEA-Research/grounding-dino-base"
-
-device = "mps"  # M1 Mac Metal Performance Shader acceleration
-grounded_sam_context = create_grounded_SAM_model(
-    sam2_checkpoint=sam2_checkpoint,
-    sam2_model_cfg=sam2_model_cfg,
-    grounding_model=grounding_model,
-    device=device,
-)
-
-# %% [markdown]
-# ### Evaluation
+# Evaluate Perception Model on Images
+logger.info("Running Perception Model on Images:")
 
 # %%
 # Determines what object we're looking for.
@@ -186,7 +185,6 @@ grounded_sam_results = run_grounded_model_for_each_image(
     text_prompt=text_prompt,
 )
 
-# %%
 fig, axes = plt.subplots(
     1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
 )
@@ -206,15 +204,18 @@ for result, ax, camera_name, original_img in zip(
 
 if running_as_notebook:
     plt.show()
+else:
+    plot_name = DEBUG_SAVE_DIR / "grounded_sam_result_plot.png"
+    plt.savefig(plot_name)
+    logger.debug(f"Saved plot to {plot_name}.")
 
-# %% [markdown]
-# ## Masking out Point Clouds
+# Masking out Point Clouds
 
 # %%
 cam_point_clouds: dict[str, PointCloud] = convert_grounded_SAM_output_to_masked_pcs(
     cameras, grounded_sam_results, station, context
 )
-print("Target Object Camera Point Clouds:", cam_point_clouds)
+logger.debug("Target Object Camera Point Clouds: %s", cam_point_clouds)
 
 # %%
 for i, (cam_name, masked_pc) in enumerate(cam_point_clouds.items()):

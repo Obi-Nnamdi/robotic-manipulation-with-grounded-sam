@@ -1,5 +1,8 @@
+import matplotlib.pyplot as plt
+from PIL import Image
 from pydrake.all import (
     DiagramBuilder,
+    ImageRgba8U,
     RobotDiagram,
     PointCloud,
     RigidTransform,
@@ -33,7 +36,12 @@ from manipulation.scenarios import AddWsg
 
 import numpy as np
 import trimesh
+import os
 
+# Implement logging
+import logging
+
+logger = logging.getLogger(__name__)
 
 def random_RGBA(seed: int | None = None) -> Rgba:
     """
@@ -539,3 +547,47 @@ def get_convex_hull_model_index(plant: MultibodyPlant) -> ModelInstanceIndex:
 
 def calc_ellipsoid_volume(region: HPolyhedron) -> float:
     return region.MaximumVolumeInscribedEllipsoid().CalcVolume()
+
+
+def get_all_camera_images(
+    station: RobotDiagram,
+    station_context: Context,
+    cameras: list[str],
+    debug: bool,
+    debug_save_path: os.PathLike,
+) -> list[Image.Image]:
+    camera_images = []
+
+    fig, axes = plt.subplots(
+        1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
+    )
+
+    for ax, cam in zip(axes, cameras):
+        img = station.GetOutputPort(f"{cam}.rgb_image").Eval(station_context)
+        # Type checking
+        assert isinstance(img, ImageRgba8U)
+
+        arr = np.array(img.data, copy=False).reshape(img.height(), img.width(), -1)
+
+        # Plot Image
+        im = ax.imshow(arr)
+        ax.set_title(f"{cam} rgb image")
+        ax.axis("off")
+
+        if debug:
+            # Save Image
+            pil_image = Image.fromarray(arr)
+            camera_images.append(
+                pil_image.convert("RGB")
+            )  # Properly format things to prevent them from breaking later
+            img_name = f"{Path.cwd()}/media/{cam}_rgb_image.png"
+            pil_image.save(img_name)
+
+            logger.debug(f"Saved image to {img_name}.")
+
+    if debug:
+        # Save plot out
+        plot_name = debug_save_path
+        plt.savefig(plot_name)
+        logger.debug(f"Saved plot to {plot_name}.")
+    return camera_images
