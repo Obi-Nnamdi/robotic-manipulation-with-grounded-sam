@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<sdf version="1.7">
+  <model name="table">
+    <link name="table_body">
+      <visual name="table_visual">
+        <geometry>
+          <mesh>
+            <uri>package://drake_models/manipulation_station/assets/table_wide.gltf</uri>
+            <scale>.25 .25 .25</scale>
+          </mesh>
+        </geometry>
+      </visual>
+      <!-- <visual name="testing_coverage">
+        <pose> 0 0 -0.0125 0 0 0</pose>
+        <geometry>
+            <box>
+                <size>0.375 0.546875 0.025</size>
+            </box>
+        </geometry>
+      </visual> -->
+      <collision name="table_top">
+        <pose> 0 0 -0.0125 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.375 0.546875 0.025</size>
+          </box>
+        </geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>
