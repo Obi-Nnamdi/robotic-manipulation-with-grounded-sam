@@ -372,7 +372,7 @@ def create_iris_np2_region(
     options = IrisNp2Options()
     options.sampled_iris_options = common_iris_options
 
-    if starting_ellipsoid is not None:
+    if starting_ellipsoid is None:
         starting_ellipsoid = Hyperellipsoid.MakeHypersphere(
             starting_ellipsoid_radius, q_seed
         )
@@ -499,6 +499,7 @@ def gcs_trajopt_from_start_to_goal(
     q_goal: np.ndarray,
     debug: bool = False,
     debug_station_and_root_context: tuple[RobotDiagram, Context] | None = None,
+    velocity_limit_factor=0.4,
 ) -> CompositeTrajectory:
     """
     Logic for using GCS to plan through a home_region, start_region (base_region), and goal_region
@@ -541,7 +542,8 @@ def gcs_trajopt_from_start_to_goal(
     gcs.AddTimeCost()
     gcs.AddPathLengthCost()
     gcs.AddVelocityBounds(
-        plant.GetVelocityLowerLimits(), plant.GetVelocityUpperLimits()
+        plant.GetVelocityLowerLimits() * velocity_limit_factor,  # type: ignore
+        plant.GetVelocityUpperLimits() * velocity_limit_factor,  # type: ignore
     )
 
     if debug and running_as_notebook:
