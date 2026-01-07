@@ -43,6 +43,14 @@ from pydrake.all import (
     GcsTrajectoryOptimization,
     TrajectorySource,
     Simulator,
+    CommonSampledIrisOptions,
+    SceneGraphCollisionChecker,
+    Hyperellipsoid,
+    IrisNp2Options,
+    JointLimits,
+    IrisZoOptions,
+    IrisNp2,
+    IrisZo,
 )
 
 from manipulation.meshcat_utils import AddMeshcatTriad, PublishPositionTrajectory
@@ -356,10 +364,69 @@ def create_default_iris_option_template(
     return options
 
 
+def create_default_common_iris_options_template(
+    iter_limit=3,
+    seed=1235,
+    delta: float = 5e-2,
+    epsilon: float = 1e-2,
+    cspace_margin=1e-2,
+) -> CommonSampledIrisOptions:
+    """
+    Documentation: https://drake.mit.edu/doxygen_cxx/classdrake_1_1planning_1_1_common_sampled_iris_options.html
+    """
+    common_options = CommonSampledIrisOptions()
+    common_options.max_iterations = iter_limit
+    common_options.verbose = False
+    common_options.require_sample_point_is_contained = True
+    common_options.configuration_space_margin = cspace_margin
+    common_options.random_seed = seed
+    common_options.delta = delta
+    common_options.epsilon = epsilon
+
+    return common_options
+
+
+def make_joint_limit_bounding_box(plant: MultibodyPlant) -> HPolyhedron:
+    """
+    Get joint limits from a finalized plant and return them as a configuration space bounding box.
+    """
+    limits = JointLimits(plant)
+    lower_limit = limits.position_lower()
+    upper_limit = limits.position_upper()
+    return HPolyhedron.MakeBox(lower_limit, upper_limit)
+
+
+def create_iris_np2_region(
+    q_seed: np.ndarray,
+    collision_checker: SceneGraphCollisionChecker,
+    common_iris_options: CommonSampledIrisOptions,
+    starting_ellipsoid_radius: float = 0.01,
+) -> HPolyhedron:
+    options = IrisNp2Options()
+    options.sampled_iris_options = common_iris_options
+
+    starting_ellipsoid = Hyperellipsoid.MakeHypersphere(
+        starting_ellipsoid_radius, q_seed
+    )
+
+    if configuration_obstacles is None:
+        configuration_obstacles = []
+
+    # TODO: Support custom domains with c-space collision obstacles.
+    domain = make_joint_limit_bounding_box(collision_checker.model().plant())
+
+    return IrisNp2(
+        collision_checker,
+        starting_ellipsoid,
+        domain,
+        options,
+    )
+
+
 def create_iris_region(
     q_seed: np.ndarray,
     plant: MultibodyPlant,
-    diagram: MultibodyPlant,
+    diagram: Diagram,
     diagram_context: Context,
     iris_options: IrisOptions,
 ) -> HPolyhedron:

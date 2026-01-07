@@ -587,7 +587,11 @@ def create_collision_checker_from_station(
     # from https://stackoverflow.com/questions/76815341/can-the-scenegraphcollisionchecker-add-permanent-collision-filters-to-the-scene
     params = CollisionCheckerParams(
         model=station,
-        robot_model_instances=[get_iiwa_model_instance_index(station.plant())],
+        # Gripper AND Iiwa body.
+        robot_model_instances=[
+            get_iiwa_model_instance_index(station.plant()),
+            get_gripper_frame_from_plant(station.plant()).model_instance(),
+        ],
         env_collision_padding=env_collision_padding,
         self_collision_padding=self_collision_padding,
         edge_step_size=edge_step_size,
