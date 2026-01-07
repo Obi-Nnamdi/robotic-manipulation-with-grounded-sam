@@ -324,6 +324,7 @@ def create_default_iris_option_template(
 
 
 def create_default_common_iris_options_template(
+    containment_point: np.ndarray | None = None,
     iter_limit=3,
     seed=1235,
     delta: float = 5e-2,
@@ -341,6 +342,8 @@ def create_default_common_iris_options_template(
     common_options.random_seed = seed
     common_options.delta = delta
     common_options.epsilon = epsilon
+    if containment_point is not None:
+        common_options.containment_points = containment_point.reshape(-1, 1)
 
     return common_options
 
@@ -360,8 +363,43 @@ def create_iris_np2_region(
     collision_checker: SceneGraphCollisionChecker,
     common_iris_options: CommonSampledIrisOptions,
     starting_ellipsoid_radius: float = 0.01,
+    bounding_region: HPolyhedron | None = None,
+    starting_ellipsoid: Hyperellipsoid | None = None,
 ) -> HPolyhedron:
+    """
+    resume_from takes precendence over starting_ellipsoid_radius.
+    """
     options = IrisNp2Options()
+    options.sampled_iris_options = common_iris_options
+
+    if starting_ellipsoid is not None:
+        starting_ellipsoid = Hyperellipsoid.MakeHypersphere(
+            starting_ellipsoid_radius, q_seed
+        )
+
+    # TODO: Support custom domains with c-space collision obstacles.
+    if bounding_region is None:
+        # Largest bounding region possible is our joint limits.
+        bounding_region = make_joint_limit_bounding_box(
+            collision_checker.model().plant()
+        )
+
+    return IrisNp2(
+        collision_checker,
+        starting_ellipsoid,
+        bounding_region,
+        options,
+    )
+
+
+def create_iris_zo_region(
+    q_seed: np.ndarray,
+    collision_checker: SceneGraphCollisionChecker,
+    common_iris_options: CommonSampledIrisOptions,
+    starting_ellipsoid_radius: float = 0.01,
+    bounding_region: HPolyhedron | None = None,
+) -> HPolyhedron:
+    options = IrisZoOptions()
     options.sampled_iris_options = common_iris_options
 
     starting_ellipsoid = Hyperellipsoid.MakeHypersphere(
@@ -369,12 +407,16 @@ def create_iris_np2_region(
     )
 
     # TODO: Support custom domains with c-space collision obstacles.
-    domain = make_joint_limit_bounding_box(collision_checker.model().plant())
+    if bounding_region is None:
+        # Largest bounding region possible is our joint limits.
+        bounding_region = make_joint_limit_bounding_box(
+            collision_checker.model().plant()
+        )
 
-    return IrisNp2(
+    return IrisZo(
         collision_checker,
         starting_ellipsoid,
-        domain,
+        bounding_region,
         options,
     )
 
