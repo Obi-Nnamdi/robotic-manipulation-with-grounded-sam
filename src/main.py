@@ -1,0 +1,1044 @@
+# Main Script for interacting with Pick and Place System
+# TODO: Define Commands, and implement main loop.
+# TODO: Have multiple meshcat instances (one showing sim, another showing perception)? Idk..
+
+from pydrake.all import (
+    StartMeshcat,
+    PointCloud,
+    RigidTransform,
+    ImageRgba8U,
+    Sphere,
+    Rgba,
+    Concatenate,
+    ReadObjToTriangleSurfaceMesh,
+    LoadIrisRegionsYamlFile,
+    SaveIrisRegionsYamlFile,
+    CompositeTrajectory,
+)
+
+from manipulation.meshcat_utils import AddMeshcatTriad
+
+from manipulation import running_as_notebook
+
+from model import (
+    create_grounded_SAM_model,
+    run_grounded_model_for_each_image,
+    visualize_grounded_sam_results_single_image,
+    convert_grounded_SAM_output_to_masked_pcs,
+)
+from helpers import (
+    calc_ellipsoid_volume,
+    convert_drake_pc_to_trimesh_pc,
+    SetStationConfiguration,
+    create_living_room_scene,
+    create_welded_living_room_scene,
+    create_convex_hull_sdf,
+    get_gripper_frame_from_plant,
+    get_iiwa_q_nominal,
+    random_RGBA,
+    get_iiwa_model_instance_index,
+    get_convex_hull_model_index,
+)
+from grasps import sample_grasp, compute_prepick_pose
+from motion_planning import (
+    solve_IK_at_pos_looking_down,
+    AnimateIris,
+    retime_gcs_trajectory,
+    integrate_keyframes,
+    create_wsg_companion_traj,
+    gcs_trajopt_from_start_to_goal,
+    build_trajs_from_keyframes,
+    sim_trajectories,
+    create_default_iris_option_template,
+    create_default_common_iris_options_template,
+    create_iris_np2_region,
+    create_collision_checker_from_station,
+    create_iris_zo_region,
+)
+from reconciliation import prune_outliers_from_pc_with_KDTree, reconcile_point_clouds
+
+import trimesh
+
+import os
+from pathlib import Path
+import matplotlib.pyplot as plt
+import numpy as np
+from PIL import Image
+
+DEBUG = True
+
+# For Mac, add our homebrew folder to the PATH (needed for pydot render diagrams)
+current_path = os.environ["PATH"]
+os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
+
+# %% [markdown]
+# ### Meshcat Visualization
+#
+# As always, let's start Meshcat for our 3D visualization!
+
+# %%
+# Start meshcat for visualization
+meshcat = StartMeshcat()
+print("Click the link above to open Meshcat in your browser!")
+
+# %% [markdown]
+# ### Creating Living Room and Publishing Context
+
+# %%
+meshcat.Delete()
+
+builder, station = create_living_room_scene(meshcat, add_point_clouds=True)
+
+diagram = builder.Build()
+
+# publish the diagram with some default context
+context = diagram.CreateDefaultContext()
+diagram.ForcedPublish(context)
+
+
+# %% [markdown]
+# # Getting Camera RGB Images for Segmentation
+#
+
+# %%
+# Create media directory to store our images in
+if not os.path.exists("./media"):
+    os.mkdir("./media")
+
+# %%
+cameras = ["camera0", "camera1", "camera2", "camera3"]
+station_context = diagram.GetSubsystemContext(station, context)
+camera_images = []
+
+fig, axes = plt.subplots(
+    1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
+)
+
+
+for ax, cam in zip(axes, cameras):
+    img = station.GetOutputPort(f"{cam}.rgb_image").Eval(station_context)
+    # Type checking
+    assert isinstance(img, ImageRgba8U)
+
+    arr = np.array(img.data, copy=False).reshape(img.height(), img.width(), -1)
+
+    # Plot Image
+    im = ax.imshow(arr)
+    ax.set_title(f"{cam} rgb image")
+    ax.axis("off")
+
+    # Save Image
+    pil_image = Image.fromarray(arr)
+    camera_images.append(
+        pil_image.convert("RGB")
+    )  # Properly format things to prevent them from breaking later
+    pil_image.save(f"{Path.cwd()}/media/{cam}_rgb_image.png")
+
+if running_as_notebook:
+    plt.show()
+
+# %% [markdown]
+# # Running Perception Model on Cameras and Segmenting Out Point Clouds
+#
+# Multiple ideas: Segment out a point cloud by making a "color image" with the mask image, then go through and filter out the points that are white?
+#
+# Documentation for [DepthImageToPointCloud](https://github.com/RobotLocomotion/drake/blob/master/perception/depth_image_to_point_cloud.cc) will be helpful. The function "DoConvert" has all the logic I need I think.
+
+# %% [markdown]
+# ## Running Perception Model
+
+# %%
+# Reset robot configuration (do in actual Python file code)
+# q_nominal = get_iiwa_q_nominal()
+
+# SetStationConfiguration(q_nominal, 0, plant_context, plant)
+# diagram.ForcedPublish(context)
+
+# %% [markdown]
+# ### Set Up
+
+# %%
+# Set up model
+sam2_checkpoint = "./Grounded_SAM_2/checkpoints/sam2.1_hiera_tiny.pt"
+sam2_model_cfg = "configs/sam2.1/sam2.1_hiera_t.yaml"
+# Switched to "base" from "tiny" model, seems to work slightly better.
+grounding_model = "IDEA-Research/grounding-dino-base"
+
+device = "mps"  # M1 Mac Metal Performance Shader acceleration
+grounded_sam_context = create_grounded_SAM_model(
+    sam2_checkpoint=sam2_checkpoint,
+    sam2_model_cfg=sam2_model_cfg,
+    grounding_model=grounding_model,
+    device=device,
+)
+
+# %% [markdown]
+# ### Evaluation
+
+# %%
+# Determines what object we're looking for.
+# text_prompt = "can of meat." # Works with base grounding model
+text_prompt = "mustard bottle."
+
+grounded_sam_results = run_grounded_model_for_each_image(
+    grounded_sam_context=grounded_sam_context,
+    images=camera_images,
+    text_prompt=text_prompt,
+)
+
+# %%
+fig, axes = plt.subplots(
+    1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
+)
+
+for result, ax, camera_name, original_img in zip(
+    grounded_sam_results, axes, cameras, camera_images
+):
+    if result is not None:
+        annotated_img = visualize_grounded_sam_results_single_image(result)
+        ax.imshow(annotated_img)
+
+    else:
+        ax.imshow(original_img)
+
+    ax.set_title(f"{camera_name} Grounded Dino Segmentation")
+    ax.axis("off")
+
+if running_as_notebook:
+    plt.show()
+
+# %% [markdown]
+# ## Masking out Point Clouds
+
+# %%
+cam_point_clouds: dict[str, PointCloud] = convert_grounded_SAM_output_to_masked_pcs(
+    cameras, grounded_sam_results, station, context
+)
+print("Target Object Camera Point Clouds:", cam_point_clouds)
+
+# %%
+for i, (cam_name, masked_pc) in enumerate(cam_point_clouds.items()):
+    down_sampled_pcd = masked_pc.VoxelizedDownSample(voxel_size=0.005)
+
+    # visualize the point clouds
+    meshcat.SetObject(
+        f"{cam_name}_masked_pc",
+        down_sampled_pcd,
+        point_size=0.005,
+        rgba=Rgba(1 - 0.33 * i, 1, 0.33 * i),
+    )
+
+# %% [markdown]
+# # Combining Point Clouds and Sampling Grasps
+
+# %%
+# Consolidate point clouds, crop, and downsample
+# Initial outlier pruning
+downsampled_pcs = {
+    cam: v.VoxelizedDownSample(voxel_size=0.005) for cam, v in cam_point_clouds.items()
+}
+trimmed_pcs = [
+    prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
+    for pc in downsampled_pcs.values()
+]
+# Reconcile point clouds
+target_object_pcs, remaining_pc_indices = reconcile_point_clouds(
+    trimmed_pcs, radius=0.01, overlap_thresh=0.2
+)
+
+# What camera point cloud indices are remaining?
+remaining_pc_names = [
+    pc_name
+    for i, pc_name in enumerate(cam_point_clouds.keys())
+    if i in remaining_pc_indices
+]
+print(f"Remaining Point Clouds: {remaining_pc_names}")
+
+merged_pcd = Concatenate(target_object_pcs)
+
+# Further outlier pruning
+down_sampled_pcd = merged_pcd.VoxelizedDownSample(voxel_size=0.005)
+
+aggressive_filter_thresh = 0.004  # can be 0.005 but you have a some more outliers
+down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
+    down_sampled_pcd, radius=aggressive_filter_thresh, min_neighbors=2
+)
+
+# %% [markdown]
+# ### Displaying Point Clouds
+
+# %%
+model_point_cloud = down_sampled_pcd
+# visualize the concatenated point clouds
+meshcat.SetObject(
+    "object_point_cloud", model_point_cloud, point_size=0.05, rgba=Rgba(1, 0, 0)
+)
+
+# %% [markdown]
+# ## Trimesh Sampling of Points to find Antipodal Graps
+
+# %%
+trimesh_model_pc = convert_drake_pc_to_trimesh_pc(model_point_cloud)
+model_convex_hull: trimesh.Trimesh = trimesh_model_pc.convex_hull
+
+# Save model (for debugging)
+obj_file_info = trimesh.exchange.obj.export_obj(model_convex_hull)  # type: ignore
+obj_save_path = Path("./media/model_convex_hull.obj")
+with open(obj_save_path, "w") as file:
+    file.write(obj_file_info)
+
+# Display the model
+drake_convex_hull = ReadObjToTriangleSurfaceMesh(obj_save_path)
+meshcat.SetObject(
+    "segmented_obj_convex_hull",
+    drake_convex_hull,
+    rgba=Rgba(1.0, 1.0, 1.0, 1.0),
+    wireframe=False,
+)
+if running_as_notebook:
+    model_convex_hull.show()
+
+# %% [markdown]
+# ### Create Welded Plant
+
+# %%
+# Second station
+meshcat.Delete()
+
+plant = station.plant()
+plant_context = diagram.GetSubsystemContext(plant, context)
+
+builder_welded, station_welded = create_welded_living_room_scene(
+    meshcat, copy_state_from_plant_and_context=(plant, plant_context)
+)
+
+diagram_welded = builder_welded.Build()
+
+# publish the diagram with some default context
+context_welded = diagram_welded.CreateDefaultContext()
+diagram_welded.ForcedPublish(context_welded)
+
+plant_welded = station_welded.plant()
+plant_context_welded = plant_welded.GetMyContextFromRoot(context_welded)
+
+# %%
+q_initial = np.array(get_iiwa_q_nominal())
+X_WO = (
+    RigidTransform()
+)  # Use the identity transform since the object is already in world space
+# 1000 samples isn't too bad either
+X_WGsampled, _, q_grasp, q_prepick = sample_grasp(
+    model_convex_hull,
+    X_WO,
+    plant_welded,
+    q_initial,
+    plant_context_welded,
+    500,
+    seed=10,
+    plot_output=False,
+)
+
+# %% [markdown]
+# ## Display Grasp Candidate
+
+# %%
+# Meshcat Triad of the Gripper Pose
+# (Green axis (Y) should point down into the object)
+AddMeshcatTriad(meshcat, "Gripper Pos", X_PT=X_WGsampled, opacity=0.5)
+
+# Simulate an open gripper
+SetStationConfiguration(q_grasp, 0.1, plant_context, plant)
+diagram.ForcedPublish(context)
+
+# %% [markdown]
+# # Run Perception Model to find Place location
+
+# %% [markdown]
+# ## Reset Robot Configuration (avoiding images looking different)
+
+# %%
+# Reset robot configuration
+q_nominal = get_iiwa_q_nominal()
+
+SetStationConfiguration(q_nominal, 0, plant_context, plant)
+diagram.ForcedPublish(context)
+
+# %% [markdown]
+# ## Run Perception Model
+
+# %%
+place_text_prompt = "white box bin."
+# place_text_prompt = "shelf."
+
+grounded_sam_results_place = run_grounded_model_for_each_image(
+    grounded_sam_context=grounded_sam_context,
+    images=camera_images,
+    text_prompt=place_text_prompt,
+)
+
+# %%
+import gc
+
+gc.collect()  # Remove all old plots
+
+# %%
+fig, axes = plt.subplots(
+    1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
+)
+
+for result, ax, camera_name, original_img in zip(
+    grounded_sam_results_place, axes, cameras, camera_images
+):
+    if result is not None:
+        annotated_img = visualize_grounded_sam_results_single_image(result)
+        ax.imshow(annotated_img)
+
+    else:
+        ax.imshow(original_img)
+
+    ax.set_title(f"{camera_name} Grounded Dino Segmentation")
+    ax.axis("off")
+
+if running_as_notebook:
+    plt.show()
+
+# %%
+cam_point_clouds_place: dict[str, PointCloud] = (
+    convert_grounded_SAM_output_to_masked_pcs(
+        cameras, grounded_sam_results_place, station, context
+    )
+)
+
+# %%
+print("Place Location Point Clouds:", cam_point_clouds_place)
+
+# %%
+for i, (pc_name, masked_pc) in enumerate(cam_point_clouds_place.items()):
+    down_sampled_pcd = masked_pc.VoxelizedDownSample(voxel_size=0.005)
+
+    # visualize the point clouds
+    meshcat.SetObject(
+        f"{pc_name}_masked_pc", down_sampled_pcd, point_size=0.005, rgba=random_RGBA()
+    )
+
+
+# %%
+# Downsample and trim point clouds
+downsampled_place_pcs = [
+    pc.VoxelizedDownSample(voxel_size=0.005) for pc in cam_point_clouds_place.values()
+]
+trimmed_place_pcs = [
+    prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
+    for pc in downsampled_place_pcs
+]
+
+# Reconcile point clouds
+place_location_pcs, remaining_place_pc_indices = reconcile_point_clouds(
+    trimmed_place_pcs, radius=0.01, overlap_thresh=0.2
+)
+
+# What camera point cloud indices are remaining?
+remaining_pc_names_place = [
+    pc_name
+    for i, pc_name in enumerate(cam_point_clouds_place.keys())
+    if i in remaining_place_pc_indices
+]
+print(f"Remaining Point Clouds: {remaining_pc_names_place}")
+
+merged_pcd_place = Concatenate(place_location_pcs)
+
+# Further outlier pruning
+down_sampled_pcd_place = merged_pcd_place.VoxelizedDownSample(voxel_size=0.005)
+down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
+    down_sampled_pcd_place, radius=0.005, min_neighbors=2
+)
+
+# %%
+# visualize the concatenated point clouds
+meshcat.SetObject(
+    "place_loc_point_cloud", down_sampled_pcd_place, point_size=0.05, rgba=Rgba(1, 0, 0)
+)
+
+# %%
+trimesh_place_pc = convert_drake_pc_to_trimesh_pc(merged_pcd_place)
+bounding_box: trimesh.primitives.Box = trimesh_place_pc.bounding_box
+
+if running_as_notebook:
+    bounding_box.show()
+
+bbox_verts = bounding_box.vertices
+assert isinstance(bbox_verts, np.ndarray)
+z_verts = bbox_verts[:, 2]
+xy_verts = bbox_verts[:, 0:2]
+
+x_goal_pos, y_goal_pos = np.mean(xy_verts, axis=0)
+z_goal_pos = float(np.max(z_verts))
+
+z_offset = 0.3
+x_offset = 0
+full_goal_pos_place = np.array(
+    [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + z_offset]
+)
+
+meshcat.SetObject("place_location", Sphere(0.02), random_RGBA())
+meshcat.SetTransform("place_location", RigidTransform(full_goal_pos_place))  # type: ignore
+
+# %% [markdown]
+# # Run GCS Motion Planning to Grasp
+
+# %% [markdown]
+# ### Reset Robot Configuration
+
+# %%
+# Reset robot configuration
+q_nominal = [0, 0.1, 0, -1.2, 0, 1.6, 0]
+
+SetStationConfiguration(q_nominal, 0, plant_context, plant)
+diagram.ForcedPublish(context)
+
+# %% [markdown]
+# ### Create Second Welded Station for Building IRIS Regions
+
+# %%
+# DON'T build full diagram so that the RobotDiagram remains the root (needed for a collision checker).
+plant = station.plant()
+plant_context = diagram.GetSubsystemContext(plant, context)
+_, iris_station_pick = create_welded_living_room_scene(
+    meshcat=None, copy_state_from_plant_and_context=(plant, plant_context)
+)
+
+pick_scene_collision_checker = create_collision_checker_from_station(
+    iris_station_pick, env_collision_padding=0, edge_step_size=0.01
+)
+
+
+# %% [markdown]
+# ## Create IRIS Regions
+
+# %% [markdown]
+# ### Home Region
+
+# %% [markdown]
+# #### Iris-Np (old)
+
+# %%
+# https://drake.mit.edu/doxygen_cxx/structdrake_1_1geometry_1_1optimization_1_1_iris_options.html
+home_iris_options = create_default_iris_option_template(iter_limit=10)
+# home_region = create_iris_region(q_nominal, plant_welded, diagram_welded, context_welded, home_iris_options)
+
+# %% [markdown]
+# #### IRIS-NP2
+
+# %%
+common_options = create_default_common_iris_options_template(
+    q_initial, iter_limit=10, epsilon=0.02
+)
+home_region = create_iris_np2_region(
+    q_initial, pick_scene_collision_checker, common_options
+)
+home_region.MaximumVolumeInscribedEllipsoid().CalcVolume()
+
+# %%
+if running_as_notebook:
+    AnimateIris(
+        diagram_welded,
+        context_welded,
+        plant_welded,
+        home_region,
+        1.0,
+        meshcat,
+        running_as_notebook=running_as_notebook,
+    )
+
+# %% [markdown]
+# ### Grasp Region
+
+# %% [markdown]
+# #### Iris-Np 2
+
+# %%
+# NOTE: When in doubt, increase precision by lowering epsilon and increasing cspace_margin to get more breathing room
+# Delta is also pretty good.
+print("Running Grasp Region IRIS")
+pick_grasp_common_options = create_default_common_iris_options_template(
+    containment_point=q_grasp,
+    iter_limit=1,
+    delta=0.01,
+    cspace_margin=0.03,
+    epsilon=0.002,
+)
+
+# Force q_grasp to be in there.
+pick_grasp_common_options.sample_particles_in_parallel = (
+    True  # Actually helps a lot by being on idk why
+)
+pick_grasp_common_options.remove_all_collisions_possible = False
+pick_grasp_common_options.max_separating_planes_per_iteration
+pick_grasp_common_options.verbose = False
+
+# Can play around with increasing/decreasing tau, etc to try and increase runtime
+pick_grasp_common_options.tau = 0.6
+
+# TODO: No easy way to specify configuration space obstacles unfortunately,
+# but seems to not matter right now.
+
+grasp_region = create_iris_np2_region(
+    q_grasp,
+    pick_scene_collision_checker,
+    pick_grasp_common_options,
+    starting_ellipsoid_radius=0.01,
+)
+print("Grasp Region Volume:", calc_ellipsoid_volume(grasp_region))
+
+# %%
+# Debug on bad collisions for returned paths
+# t = 0.568
+# q_bad = q_pick_traj.value(t)
+
+# grasp_region.PointInSet(q_bad)
+
+# %%
+if running_as_notebook:
+    AnimateIris(
+        diagram_welded,
+        context_welded,
+        plant_welded,
+        grasp_region,
+        1.0,
+        meshcat,
+        running_as_notebook=running_as_notebook,
+    )
+
+# %% [markdown]
+# ### Start Region
+
+# %% [markdown]
+# #### Iris-Np (Old)
+
+# %%
+start_iris_options = create_default_iris_option_template(
+    iter_limit=4, collision_samples=1
+)
+start_iris_options.configuration_obstacles = [home_region]
+# start_region = create_iris_region(q_prepick,  plant_welded, diagram_welded, context_welded, start_iris_options)
+
+# %% [markdown]
+# #### Iris-Np 2
+
+# %%
+start_common_options = create_default_common_iris_options_template(containment_point=q_prepick, cspace_margin=0.02)
+
+start_region = create_iris_np2_region(
+    q_prepick, pick_scene_collision_checker, start_common_options
+)
+start_region.MaximumVolumeInscribedEllipsoid().CalcVolume()
+
+# %%
+if running_as_notebook:
+    AnimateIris(
+        diagram_welded,
+        context_welded,
+        plant_welded,
+        start_region,
+        1.0,
+        meshcat,
+        running_as_notebook=running_as_notebook,
+    )
+
+# %% [markdown]
+# ## Motion Planning between Initial to Grasp
+
+# %%
+pick_iris_regions = {
+    "home_region": home_region,
+    "start_region": start_region,
+    "grasp_region": grasp_region,
+}
+
+# %%
+pick_iris_regions_save_path = Path("./media/iris_regions_to_grasp.yaml")
+SaveIrisRegionsYamlFile(pick_iris_regions_save_path, pick_iris_regions)
+
+# %%
+pick_iris_regions = LoadIrisRegionsYamlFile(pick_iris_regions_save_path)
+# home_region = pick_iris_regions["home_region"]
+# start_region = pick_iris_regions["start_region"]
+# grasp_region = pick_iris_regions["grasp_region"]
+
+# %%
+q_pick_traj = gcs_trajopt_from_start_to_goal(
+    plant_welded,
+    pick_iris_regions["home_region"],
+    pick_iris_regions["start_region"],
+    pick_iris_regions["grasp_region"],
+    q_initial,
+    q_grasp,
+    debug=True,
+    debug_station_and_root_context=(station_welded, context_welded),
+    velocity_limit_factor=0.2,
+)
+
+# %%
+# q_pick_to_prepick_traj = gcs_trajopt_from_start_to_goal(plant_welded, iris_regions["grasp_region"], iris_regions["home_region"], iris_regions["start_region"],
+#                                q_grasp, q_prepick, debug=True, debug_station_and_root_context=(station_welded, context_welded))
+
+# %% [markdown]
+# # Simulate Motion
+
+# %%
+# Make a new plant
+# pick_time = 1.5 # Don't do a retime for now
+pick_time = q_pick_traj.end_time()  # Don't do a retime for now
+retimed_q_pick_traj = retime_gcs_trajectory(q_pick_traj, pick_time)
+opened, closed = 0.107, 0.0  # defined twice I know (have constants file?)
+retimed_wsg_pick_traj = create_wsg_companion_traj(retimed_q_pick_traj, opened)
+
+
+builder_sim, station_sim, sim_context = sim_trajectories(
+    retimed_q_pick_traj, retimed_wsg_pick_traj, meshcat
+)
+
+# %%
+# Simulate Prepick Traj (not done since we're using a naive solution rn)
+# # Make a new plant
+# prepick_time = .2
+# retimed_q_pick_traj = retime_gcs_trajectory(q_pick_traj, pick_time)
+# opened, closed = 0.107, 0.0 # defined twice I know (have constants file?)
+# retimed_wsg_pick_traj = create_wsg_companion_traj(retimed_q_pick_traj, opened)
+
+
+# builder_sim, station_sim, sim_context = sim_trajectories(retimed_q_pick_traj, retimed_wsg_pick_traj, meshcat)
+
+# %% [markdown]
+# # Motion plan from Grasp to Goal
+
+# %% [markdown]
+# ## Create Plant with welded obj
+
+# %%
+# Really quickly ensure that the plant is in its grasp config before creating the SDF
+# and that our main plant is also set the same way to avoid SDF creation mismatches.
+q_pick_goal = q_grasp
+plant_welded.SetPositions(plant_context_welded, q_pick_goal)
+plant.SetPositions(plant_context, get_iiwa_model_instance_index(plant), q_pick_goal)
+
+centered_convex_sdf_path = create_convex_hull_sdf(
+    model_convex_hull, plant_welded, plant_context_welded, mesh_padding_scale=1.2
+)
+
+# %%
+meshcat.Delete()
+
+# Copy from our OG plant to avoid re-sim
+# Update OG plant with our grasp config to copy from (avoid re-simulating)
+test_weld_builder, test_weld_station = create_welded_living_room_scene(
+    meshcat,
+    copy_state_from_plant_and_context=(plant, plant_context),
+    convex_hull_sdf=centered_convex_sdf_path,
+)
+test_weld_diagram = test_weld_builder.Build()
+
+
+test_weld_context = test_weld_diagram.CreateDefaultContext()
+
+test_weld_plant = test_weld_station.plant()
+test_weld_plant_context = test_weld_plant.GetMyContextFromRoot(test_weld_context)
+
+test_weld_plant.SetPositions(test_weld_plant_context, q_grasp)
+
+gripper_pos = get_gripper_frame_from_plant(test_weld_plant).CalcPoseInWorld(
+    test_weld_plant_context
+)
+object_pose = test_weld_plant.GetFrameByName(
+    "centered_model_convex_hull_body_link"
+).CalcPoseInWorld(test_weld_plant_context)
+
+# For debugging
+# AddMeshcatTriad(meshcat, "Gripper Pos", X_PT=gripper_pos, opacity=0.5)
+# AddMeshcatTriad(meshcat, "Object Pos", X_PT=object_pose, opacity=0.5)
+
+test_weld_diagram.ForcedPublish(test_weld_context)
+
+# %% [markdown]
+# ### Put Test-Weld Plant in prepick position
+
+# %%
+X_WG_prepick = compute_prepick_pose(X_WGsampled)
+current_pos = q_grasp
+gripper_frame_test_weld = get_gripper_frame_from_plant(test_weld_plant)
+
+test_weld_plant.SetPositions(test_weld_plant_context, q_prepick)
+
+
+test_weld_diagram.ForcedPublish(test_weld_context)
+
+# %% [markdown]
+# ## IRIS Region Creation
+
+# %% [markdown]
+# ### Create Second Welded Station for Building IRIS Regions
+
+# %%
+# DON'T build full diagram so that the RobotDiagram remains the root (needed for a collision checker).
+_, iris_station_place = create_welded_living_room_scene(
+    meshcat=None,
+    copy_state_from_plant_and_context=(plant, plant_context),
+    convex_hull_sdf=centered_convex_sdf_path,
+)
+
+convex_hull_id = get_convex_hull_model_index(iris_station_place.plant())
+place_scene_collision_checker = create_collision_checker_from_station(
+    iris_station_place,
+    env_collision_padding=0,
+    edge_step_size=0.01,
+    additional_robot_model_instances=[convex_hull_id],
+)
+
+# %%
+# Should be false since the convex hull is part of the robot now
+assert not place_scene_collision_checker.CheckConfigCollisionFree(q_grasp)
+
+# Should be true, prepick pose should always be collision free or we have a problem
+assert place_scene_collision_checker.CheckConfigCollisionFree(q_prepick)
+
+# %% [markdown]
+# ### Home Region
+
+# %% [markdown]
+# #### Iris-Zo with prior region as a bound.
+#
+# Really fast, could play with parameters though.
+
+# %%
+place_home_iris_options = create_default_common_iris_options_template(
+    containment_point=q_prepick
+)
+
+# Use our prepick region from our pick_plant to generate our place_home_region
+place_home_region = create_iris_zo_region(
+    q_prepick,
+    place_scene_collision_checker,
+    place_home_iris_options,
+    bounding_region=pick_iris_regions["start_region"],
+)
+
+print(
+    f"Old Volume:",
+    pick_iris_regions["start_region"].MaximumVolumeInscribedEllipsoid().CalcVolume(),
+)
+print(f"New Volume:", place_home_region.MaximumVolumeInscribedEllipsoid().CalcVolume())
+
+# %%
+if running_as_notebook:
+    AnimateIris(
+        test_weld_diagram,
+        test_weld_context,
+        test_weld_plant,
+        place_home_region,
+        1.0,
+        meshcat,
+        running_as_notebook=running_as_notebook,
+    )
+
+# %% [markdown]
+# ### Start Region (iiwa initial position)
+
+# %% [markdown]
+# #### Iris-Np (old)
+
+# %%
+# start_iris_options = create_default_iris_option_template(collision_samples=1, iter_limit=10)
+# start_region = create_iris_region(q_initial, test_weld_plant, test_weld_diagram, test_weld_context, start_iris_options)
+
+# %% [markdown]
+# #### Iris-Zo with prior region as a bound.
+
+# %%
+place_start_iris_options = create_default_common_iris_options_template(
+    containment_point=q_initial, epsilon=0.05
+)
+
+# Use our actual home region (centered at q_nominal) from our pick_plant to generate our place_home_region
+place_start_region = create_iris_zo_region(
+    q_initial,
+    place_scene_collision_checker,
+    place_start_iris_options,
+    bounding_region=pick_iris_regions["home_region"],
+)
+
+print(
+    f"Old Volume:",
+    pick_iris_regions["home_region"].MaximumVolumeInscribedEllipsoid().CalcVolume(),
+)
+print(f"New Volume:", place_start_region.MaximumVolumeInscribedEllipsoid().CalcVolume())
+
+# %%
+if running_as_notebook:
+    AnimateIris(
+        test_weld_diagram,
+        test_weld_context,
+        test_weld_plant,
+        start_region,
+        1.0,
+        meshcat,
+        running_as_notebook=running_as_notebook,
+    )
+
+# %% [markdown]
+# ### Goal Region
+
+# %%
+# Eventually we'll do perception to figure this out, but for now hardcode it
+goal_pos_world = full_goal_pos_place
+
+# Gripper y-axis should be pointing (roughly) downwards.
+q_sol = solve_IK_at_pos_looking_down(
+    test_weld_plant,
+    test_weld_plant_context,
+    goal_pos_world,
+    gripper_frame_test_weld,
+    q_prepick,
+)
+
+assert(q_sol is not None)
+
+# Extract the final solved pose and display it in meshcat
+test_weld_plant.SetPositions(test_weld_plant_context, q_sol)
+X_WGfinal = gripper_frame_test_weld.CalcPoseInWorld(test_weld_plant_context)
+AddMeshcatTriad(meshcat, "goal_pos", X_PT=X_WGfinal, opacity=0.5)
+
+# Create IRIS-NP-2 Region
+# TODO: Try and get away with as high as an eps as you can honestly
+place_goal_iris_options = create_default_common_iris_options_template(
+    q_sol, epsilon=0.05
+)
+place_goal_region = create_iris_np2_region(
+    q_sol, place_scene_collision_checker, place_goal_iris_options
+)
+print(
+    "Goal Region Volume:",
+    place_goal_region.MaximumVolumeInscribedEllipsoid().CalcVolume(),
+)
+
+# %%
+if running_as_notebook:
+    AnimateIris(
+        test_weld_diagram,
+        test_weld_context,
+        test_weld_plant,
+        place_goal_region,
+        1.0,
+        meshcat,
+        running_as_notebook=running_as_notebook,
+    )
+
+# %% [markdown]
+# ## GCS Motion Planning
+
+# %%
+place_iris_regions = {
+    "home_region": place_home_region,
+    "start_region": place_start_region,
+    "goal_region": place_goal_region,
+}
+
+q_start = q_prepick
+q_goal = q_sol
+
+# %%
+place_iris_regions_save_path = Path("./media/iris_regions_to_goal.yaml")
+SaveIrisRegionsYamlFile(pick_iris_regions_save_path, place_iris_regions)
+
+# %%
+# TODO: Don't think cache is really needed now, everything is much faster with the new IRIS stuff.
+iris_regions_cache = LoadIrisRegionsYamlFile(pick_iris_regions_save_path)
+
+# Regenerate cache
+cached_regions = ["start_region", "home_region", "goal_region"]
+for region in cached_regions:
+    place_iris_regions[region] = iris_regions_cache[region]
+
+
+# %%
+q_place_traj = gcs_trajopt_from_start_to_goal(
+    test_weld_plant,
+    place_iris_regions["home_region"],
+    place_iris_regions["start_region"],
+    place_iris_regions["goal_region"],
+    q_prepick,
+    q_sol,
+    debug=True,
+    debug_station_and_root_context=(test_weld_station, test_weld_context),
+    velocity_limit_factor=0.4,
+)
+
+# %%
+# current_sim_positions = plant_sim.GetPositions(plant_sim_context)
+
+# %% [markdown]
+# # Putting Everything together and Final Sim
+
+# %%
+# Middle trajectory: Keep gripper closed for as long as the iiwa is moving.
+# retimed_duration = 3
+retimed_duration = q_place_traj.end_time()
+retimed_q_traj = retime_gcs_trajectory(q_place_traj, retimed_duration)
+retimed_wsg_traj = create_wsg_companion_traj(retimed_q_traj, closed)
+
+# %%
+# Gripper values for traj
+opened, closed = 0.107, 0.0
+pause_before_action = 0.5  # pause BEFORE close/open
+pause_after_action = 0.5  # pause AFTER  close/open
+prepick_time = 0.5
+reset_time = 1  # How much time we give ourselves to reset back to our initial position
+
+# %%
+# Grab object before moving.
+all_start_keyframes = [
+    (0, q_grasp, opened),
+    (pause_before_action, q_grasp, opened),
+    (pause_before_action, q_grasp, closed),
+    # (pause_before_action, q_grasp, closed), # NGL I don't think this keyframe does anything
+    (prepick_time, q_prepick, closed),
+]
+all_start_keyframes = integrate_keyframes(all_start_keyframes)
+
+q_start_traj, wsg_start_traj = build_trajs_from_keyframes(all_start_keyframes)
+
+# Drop object, then manuever back to start position
+all_end_keyframes = [
+    (0, q_goal, closed),
+    (pause_after_action, q_goal, closed),
+    (pause_after_action, q_goal, opened),
+    (pause_after_action, q_goal, opened),
+    (reset_time, q_initial, opened),
+]
+
+all_end_keyframes = integrate_keyframes(all_end_keyframes)
+
+q_end_traj, wsg_end_traj = build_trajs_from_keyframes(all_end_keyframes)
+
+# Use our original pick trajectories + our place trajectories
+full_q_traj = CompositeTrajectory.AlignAndConcatenate(
+    [retimed_q_pick_traj, q_start_traj, retimed_q_traj, q_end_traj]
+)
+full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(
+    [retimed_wsg_pick_traj, wsg_start_traj, retimed_wsg_traj, wsg_end_traj]
+)
+
+
+# %%
+
+builder_sim, station_sim, sim_context = sim_trajectories(
+    full_q_traj, full_wsg_traj, meshcat
+)
+
+
+print("Press the 'Quit' button in Meshcat to continue.")
+meshcat.AddButton("Quit", "Escape")
+
+while meshcat.GetButtonClicks("Quit") < 1:
+    pass
+
+meshcat.DeleteButton("Quit")

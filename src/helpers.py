@@ -14,6 +14,7 @@ from pydrake.all import (
     WeldJoint,
     RigidBodyFrame,
     RigidBody,
+    HPolyhedron,
     Rgba,
 )
 
@@ -243,7 +244,7 @@ def convert_trimesh_pc_to_drake_pc(trimesh_pc: trimesh.PointCloud) -> PointCloud
 
 
 def SetStationConfiguration(
-    q_iiwa: tuple,
+    q_iiwa: np.ndarray | list[float],
     gripper_setpoint: float,
     context_plant: Context,
     plant: MultibodyPlant,
@@ -534,3 +535,7 @@ def get_convex_hull_model_index(plant: MultibodyPlant) -> ModelInstanceIndex:
     Only useful for specially welded plants that have a convex hull model welded to the robot gripper.
     """
     return plant.GetModelInstanceByName("centered_model_convex_hull")
+
+
+def calc_ellipsoid_volume(region: HPolyhedron) -> float:
+    return region.MaximumVolumeInscribedEllipsoid().CalcVolume()
