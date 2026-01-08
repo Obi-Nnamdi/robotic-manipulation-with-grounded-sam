@@ -12,3 +12,4 @@ pycocotools
 # Random other dependencies
 trimesh[easy]
 coacd
+alive-progress
