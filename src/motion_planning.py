@@ -504,6 +504,7 @@ def gcs_trajopt_from_start_to_goal(
     debug: bool = False,
     debug_station_and_root_context: tuple[RobotDiagram, Context] | None = None,
     velocity_limit_factor=0.4,
+    acceleration_limit_factor=1.0,
 ) -> CompositeTrajectory:
     """
     Logic for using GCS to plan through a home_region, start_region (base_region), and goal_region
@@ -548,6 +549,12 @@ def gcs_trajopt_from_start_to_goal(
     gcs.AddVelocityBounds(
         plant.GetVelocityLowerLimits() * velocity_limit_factor,  # type: ignore
         plant.GetVelocityUpperLimits() * velocity_limit_factor,  # type: ignore
+    )
+
+    gcs.AddNonlinearDerivativeBounds(
+        plant.GetAccelerationLowerLimits() * acceleration_limit_factor,  # type: ignore
+        plant.GetAccelerationUpperLimits() * acceleration_limit_factor,  # type: ignore
+        derivative_order=2,
     )
 
     if debug and running_as_notebook:
