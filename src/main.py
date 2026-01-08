@@ -117,6 +117,45 @@ def create_main_scene(meshcat: Meshcat) -> SceneInfo:
     )
 
 
+def create_welded_scene(
+    meshcat: Meshcat,
+    main_scene_info: SceneInfo,
+    convex_hull_sdf_path: Path | None = None,
+    q_start: np.ndarray | None = None,
+) -> SceneInfo:
+    logger.info("Creating Welded Plant")
+    builder_welded, station_welded = create_welded_living_room_scene(
+        meshcat,
+        copy_state_from_plant_and_context=(
+            main_scene_info.plant,
+            main_scene_info.plant_context,
+        ),
+        convex_hull_sdf=convex_hull_sdf_path,
+    )
+    diagram_welded = builder_welded.Build()
+
+    # publish the diagram with some default context
+    context_welded = diagram_welded.CreateDefaultContext()
+
+    plant_welded = station_welded.plant()
+    plant_context_welded = plant_welded.GetMyContextFromRoot(context_welded)
+
+    if q_start is not None:
+        plant_welded.SetPositions(plant_context_welded, q_start)
+
+    diagram_welded.ForcedPublish(context_welded)
+
+    return SceneInfo(
+        builder_welded,
+        diagram_welded,
+        context_welded,
+        station_welded,
+        station_welded.GetMyContextFromRoot(context_welded),
+        plant_welded,
+        plant_context_welded,
+    )
+
+
 def reset_plant_to_q_nominal(scene: SceneInfo):
     """
     Reset robot configuration and force publish the result to meshcat.
@@ -221,6 +260,22 @@ def display_convex_hull_meshcat(meshcat, model_convex_hull, obj_save_path):
     logger.debug("Showing Target Object Convex Hull in Meshcat")
     if running_as_notebook:
         model_convex_hull.show()
+
+
+def display_grasp_candidate(
+    meshcat: Meshcat,
+    X_WGsampled: RigidTransform,
+    q_grasp: np.ndarray,
+    main_scene: SceneInfo,
+):
+    logger.info("Displaying Grasp Candidate in Meshcat.")
+    # Meshcat Triad of the Gripper Pose
+    # (Green axis (Y) should point down into the object)
+    AddMeshcatTriad(meshcat, "Gripper Pos", X_PT=X_WGsampled, opacity=0.5)
+
+    # Simulate an open gripper
+    SetStationConfiguration(q_grasp, 0.1, main_scene.plant_context, main_scene.plant)
+    main_scene.diagram.ForcedPublish(main_scene.context)
 
 
 # visualize the masked point clouds and the concatenated ones
@@ -498,25 +553,17 @@ model_convex_hull: trimesh.Trimesh = trimesh_model_pc.convex_hull
 obj_save_path = save_convex_hull(model_convex_hull)
 display_convex_hull_meshcat(meshcat, model_convex_hull, obj_save_path)
 
-# ### Create Welded Plant
+# ### Create Welded Scene
+(
+    _,
+    diagram_welded,
+    context_welded,
+    station_welded,
+    _,
+    plant_welded,
+    plant_context_welded,
+) = create_welded_scene(meshcat, main_scene_info)
 
-logger.info("Creating Welded Plant")
-plant = station.plant()
-plant_context = diagram.GetSubsystemContext(plant, context)
-
-builder_welded, station_welded = create_welded_living_room_scene(
-    meshcat, copy_state_from_plant_and_context=(plant, plant_context)
-)
-diagram_welded = builder_welded.Build()
-
-# publish the diagram with some default context
-context_welded = diagram_welded.CreateDefaultContext()
-diagram_welded.ForcedPublish(context_welded)
-
-plant_welded = station_welded.plant()
-plant_context_welded = plant_welded.GetMyContextFromRoot(context_welded)
-
-# %%
 q_initial = np.array(get_iiwa_q_nominal())
 X_WO = (
     RigidTransform()
@@ -534,18 +581,7 @@ X_WGsampled, _, q_grasp, q_prepick = sample_grasp(
     plot_output=False,
 )
 
-# %% [markdown]
-# ## Display Grasp Candidate
-
-# %%
-# Meshcat Triad of the Gripper Pose
-# (Green axis (Y) should point down into the object)
-AddMeshcatTriad(meshcat, "Gripper Pos", X_PT=X_WGsampled, opacity=0.5)
-
-# Simulate an open gripper
-SetStationConfiguration(q_grasp, 0.1, plant_context, plant)
-diagram.ForcedPublish(context)
-logger.info("Displaying Grasp Candidate in Meshcat.")
+display_grasp_candidate(meshcat, X_WGsampled, q_grasp, main_scene_info)
 
 # %% [markdown]
 # # Run Perception Model to find Place location
@@ -819,35 +855,18 @@ centered_convex_sdf_path = create_convex_hull_sdf(
 # %%
 meshcat.Delete()
 
+# Create our Scene for our convex hull
 # Copy from our OG plant to avoid re-sim
 # Update OG plant with our grasp config to copy from (avoid re-simulating)
-test_weld_builder, test_weld_station = create_welded_living_room_scene(
-    meshcat,
-    copy_state_from_plant_and_context=(plant, plant_context),
-    convex_hull_sdf=centered_convex_sdf_path,
-)
-test_weld_diagram = test_weld_builder.Build()
-
-
-test_weld_context = test_weld_diagram.CreateDefaultContext()
-
-test_weld_plant = test_weld_station.plant()
-test_weld_plant_context = test_weld_plant.GetMyContextFromRoot(test_weld_context)
-
-test_weld_plant.SetPositions(test_weld_plant_context, q_grasp)
-
-gripper_pos = get_gripper_frame_from_plant(test_weld_plant).CalcPoseInWorld(
-    test_weld_plant_context
-)
-object_pose = test_weld_plant.GetFrameByName(
-    "centered_model_convex_hull_body_link"
-).CalcPoseInWorld(test_weld_plant_context)
-
-# For debugging
-# AddMeshcatTriad(meshcat, "Gripper Pos", X_PT=gripper_pos, opacity=0.5)
-# AddMeshcatTriad(meshcat, "Object Pos", X_PT=object_pose, opacity=0.5)
-
-test_weld_diagram.ForcedPublish(test_weld_context)
+(
+    _,
+    test_weld_diagram,
+    test_weld_context,
+    test_weld_station,
+    _,
+    test_weld_plant,
+    test_weld_plant_context,
+) = create_welded_scene(meshcat, main_scene_info, centered_convex_sdf_path, q_grasp)
 
 # %% [markdown]
 # ### Put Test-Weld Plant in prepick position
