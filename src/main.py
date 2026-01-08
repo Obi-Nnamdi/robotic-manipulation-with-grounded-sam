@@ -78,7 +78,10 @@ def setup_grounded_sam():
     sam2_checkpoint = "./Grounded_SAM_2/checkpoints/sam2.1_hiera_tiny.pt"
     sam2_model_cfg = "configs/sam2.1/sam2.1_hiera_t.yaml"
     # Switched to "base" from "tiny" model, seems to work slightly better.
-    grounding_model = "IDEA-Research/grounding-dino-base"
+    # grounding_model = "IDEA-Research/grounding-dino-base" # Works for "mustard bottle command"
+    grounding_model = (
+        "IDEA-Research/grounding-dino-tiny"  # Works for "blue can" command
+    )
 
     device = "mps"  # M1 Mac Metal Performance Shader acceleration
     grounded_sam_context = create_grounded_SAM_model(
@@ -106,22 +109,24 @@ def suspend_meshcat(meshcat: Meshcat, button_name="Quit"):
 ######### Constants
 DEBUG = True
 DEBUG_SAVE_DIR = Path("./media/debug")
-os.makedirs(DEBUG_SAVE_DIR, exist_ok=True)
+LOG_SAVE_FILE = "main_log.log"
 GRIPPER_OPEN: float = 0.107
 GRIPPER_CLOSE: float = 0
+PLACE_Z_OFFSET = 0.2  # How far above (in meters) we place our target object on the place loc top bounding box
 
 #########
+
+##### SETUP ######
+os.makedirs(DEBUG_SAVE_DIR, exist_ok=True)
+
 # For Mac, add our homebrew folder to the PATH (needed for pydot render diagrams)
 current_path = os.environ["PATH"]
 os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
 
-# SETUP LOGGING
-# Log to both console and a log file.
-
-# Create logger
+# Logging Setup - Log to both console and a log file.
 logger = logging.getLogger(__name__)
 logging.basicConfig(
-    filename=DEBUG_SAVE_DIR / "main_log.log",
+    filename=DEBUG_SAVE_DIR / LOG_SAVE_FILE,
     format="%(asctime)s [%(name)s: %(levelname)s] %(message)s (Line %(lineno)d)",
     datefmt="%m/%d/%Y %I:%M:%S %p",
     encoding="utf-8",
@@ -141,13 +146,14 @@ logging.getLogger().addHandler(stream_handler)
 
 # Remove noisy log messages from other packages that log directly to the root logger.
 root_log_filter: Callable[[logging.LogRecord], bool] = lambda x: x.name != "root"
+# Remove GLTF warnings when creating new plants in Drake. (Technically also removes other warnings)
 drake_gltf_warning_filter: Callable[[logging.LogRecord], bool] = lambda log: not (
     log.name == "drake" and log.levelno == logging.WARNING
 )
 stream_handler.addFilter(root_log_filter)
 stream_handler.addFilter(drake_gltf_warning_filter)
 
-# Silence other log sources outright
+# Silence other noisy log sources outright
 logs_to_silence = [
     "matplotlib",
     "urllib3",
@@ -156,14 +162,19 @@ for log_name in logs_to_silence:
     log_instance = logging.getLogger(log_name)
     log_instance.setLevel(logging.WARNING)
 
+##############################################################################
+#                                  START SCRIPT                              #
+##############################################################################
 
 logger.info("Initializing Script")
 
 pick_place_commands: list[PickPlaceCommandType] = [
-    ("mustard bottle.", "white box bin.")
+    ("mustard bottle on table.", "white box bin."),
+    # ("mustard bottle.", "white box bin."),
+    # ("blue can.", "white box bin."),
 ]
 
-logger.info("Commands")
+logger.info("Commands: %s", pick_place_commands)
 
 # %%
 # Start meshcat for visualization
@@ -196,6 +207,12 @@ logger.info("Initializing Perception Model")
 # Set up model
 grounded_sam_context = setup_grounded_sam()
 
+target_obj_text_prompt, place_text_prompt = pick_place_commands[0]
+logger.info(
+    f'Executing Command [Pick "{target_obj_text_prompt}", Place on "{place_text_prompt}"]'
+)
+
+
 # Render Images from Cameras
 logger.info("Rendering Scene Images")
 
@@ -214,12 +231,6 @@ q_nominal = get_iiwa_q_nominal()
 SetStationConfiguration(q_nominal, 0, plant_context, plant)
 diagram.ForcedPublish(context)
 logger.debug(f"Reset Robot Config to {q_nominal}")
-
-
-# %%
-# Determines what object we're looking for.
-# text_prompt = "can of meat." # Works with base grounding model
-target_obj_text_prompt = "mustard bottle."
 
 # Evaluate Perception Model on Images
 logger.info(
@@ -406,10 +417,6 @@ diagram.ForcedPublish(context)
 # %% [markdown]
 # ## Run Perception Model
 
-# %%
-place_text_prompt = "white box bin."
-# place_text_prompt = "shelf."
-
 logger.info("Running Perception Model to find Place location (%s)", place_text_prompt)
 
 place_loc_grounded_sam_results = run_grounded_model_for_each_image(
@@ -501,10 +508,9 @@ xy_verts = bbox_verts[:, 0:2]
 x_goal_pos, y_goal_pos = np.mean(xy_verts, axis=0)
 z_goal_pos = float(np.max(z_verts))
 
-z_offset = 0.3
 x_offset = 0
 full_goal_pos_place = np.array(
-    [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + z_offset]
+    [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + PLACE_Z_OFFSET]
 )
 
 meshcat.SetObject("place/place_location", Sphere(0.02), random_RGBA())
@@ -586,7 +592,7 @@ pick_grasp_common_options = create_default_common_iris_options_template(
     iter_limit=1,
     delta=0.01,
     cspace_margin=0.03,
-    epsilon=0.002,
+    epsilon=0.001,
 )
 
 # Force q_grasp to be in there.
@@ -1027,5 +1033,6 @@ logger.info("Simulating Start -> Pick -> Place Trajectory")
 builder_sim, station_sim, sim_context = sim_trajectories(
     full_q_traj, full_wsg_traj, meshcat
 )
+save_meshcat_html(meshcat, DEBUG_SAVE_DIR / "full_pick_to_place_sim_meshcat.html")
 
 suspend_meshcat(meshcat)
