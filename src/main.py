@@ -515,98 +515,110 @@ def generate_grasp_to_pick_iris_regions(
     plant_welded: MultibodyPlant,
     pick_scene_collision_checker: SceneGraphCollisionChecker,
     meshcat: Meshcat,
+    generate_home_region: bool = True,
+    generate_prepick_region: bool = True,
+    generate_grasp_region: bool = True,
 ) -> dict[str, HPolyhedron]:
-    logger.info("Running Home Region IRIS")
-    home_common_options = create_default_common_iris_options_template(
-        q_initial, iter_limit=10, epsilon=0.02
-    )
-    home_region = create_iris_np2_region(
-        q_initial, pick_scene_collision_checker, home_common_options
-    )
-    logger.info("Home Region Volume: %s", calc_ellipsoid_volume(home_region))
+    iris_regions = {}
 
-    if running_as_notebook:
-        AnimateIris(
-            diagram_welded,
-            context_welded,
-            plant_welded,
-            home_region,
-            1.0,
-            meshcat,
-            running_as_notebook=running_as_notebook,
+    if generate_home_region:
+        logger.info("Running Home Region IRIS")
+        home_common_options = create_default_common_iris_options_template(
+            q_initial, iter_limit=10, epsilon=0.02
+        )
+        iris_regions["home_region"] = create_iris_np2_region(
+            q_initial, pick_scene_collision_checker, home_common_options
+        )
+        logger.info(
+            "Home Region Volume: %s", calc_ellipsoid_volume(iris_regions["home_region"])
         )
 
-    # Grasp Region
-    # NOTE: When in doubt, increase precision by lowering epsilon and increasing cspace_margin to get more breathing room
-    # Delta is also pretty good.
-    logger.info("Running Grasp Region IRIS")
-    pick_grasp_common_options = create_default_common_iris_options_template(
-        containment_point=q_grasp,
-        iter_limit=1,
-        delta=0.01,
-        cspace_margin=0.03,
-        epsilon=0.001,
-    )
+        if running_as_notebook:
+            AnimateIris(
+                diagram_welded,
+                context_welded,
+                plant_welded,
+                iris_regions["home_region"],
+                1.0,
+                meshcat,
+                running_as_notebook=running_as_notebook,
+            )
 
-    # Force q_grasp to be in there.
-    pick_grasp_common_options.sample_particles_in_parallel = (
-        True  # Actually helps a lot by being on idk why
-    )
-    pick_grasp_common_options.remove_all_collisions_possible = False
-    pick_grasp_common_options.max_separating_planes_per_iteration
-    pick_grasp_common_options.verbose = False
-
-    # Can play around with increasing/decreasing tau, etc to try and increase runtime
-    pick_grasp_common_options.tau = 0.6
-
-    # TODO: No easy way to specify configuration space obstacles unfortunately,
-    # but seems to not matter right now.
-
-    grasp_region = create_iris_np2_region(
-        q_grasp,
-        pick_scene_collision_checker,
-        pick_grasp_common_options,
-        starting_ellipsoid_radius=0.01,
-    )
-    logger.info("Grasp Region Volume: %s", calc_ellipsoid_volume(grasp_region))
-
-    if running_as_notebook:
-        AnimateIris(
-            diagram_welded,
-            context_welded,
-            plant_welded,
-            grasp_region,
-            1.0,
-            meshcat,
-            running_as_notebook=running_as_notebook,
+    if generate_grasp_region:
+        # Grasp Region
+        # NOTE: When in doubt, increase precision by lowering epsilon and increasing cspace_margin to get more breathing room
+        # Delta is also pretty good.
+        logger.info("Running Grasp Region IRIS")
+        pick_grasp_common_options = create_default_common_iris_options_template(
+            containment_point=q_grasp,
+            iter_limit=1,
+            delta=0.01,
+            cspace_margin=0.03,
+            epsilon=0.001,
         )
+
+        # Force q_grasp to be in there.
+        pick_grasp_common_options.sample_particles_in_parallel = (
+            True  # Actually helps a lot by being on idk why
+        )
+        pick_grasp_common_options.remove_all_collisions_possible = False
+        pick_grasp_common_options.max_separating_planes_per_iteration
+        pick_grasp_common_options.verbose = False
+
+        # Can play around with increasing/decreasing tau, etc to try and increase runtime
+        pick_grasp_common_options.tau = 0.6
+
+        # TODO: No easy way to specify configuration space obstacles unfortunately,
+        # but seems to not matter right now.
+
+        iris_regions["grasp_region"] = create_iris_np2_region(
+            q_grasp,
+            pick_scene_collision_checker,
+            pick_grasp_common_options,
+            starting_ellipsoid_radius=0.01,
+        )
+        logger.info(
+            "Grasp Region Volume: %s",
+            calc_ellipsoid_volume(iris_regions["grasp_region"]),
+        )
+
+        if running_as_notebook:
+            AnimateIris(
+                diagram_welded,
+                context_welded,
+                plant_welded,
+                iris_regions["grasp_region"],
+                1.0,
+                meshcat,
+                running_as_notebook=running_as_notebook,
+            )
     # Start Region
-    logger.info("Running Start Region IRIS")
-    start_common_options = create_default_common_iris_options_template(
-        containment_point=q_prepick, cspace_margin=0.02
-    )
-
-    start_region = create_iris_np2_region(
-        q_prepick, pick_scene_collision_checker, start_common_options
-    )
-    start_region.MaximumVolumeInscribedEllipsoid().CalcVolume()
-
-    if running_as_notebook:
-        AnimateIris(
-            diagram_welded,
-            context_welded,
-            plant_welded,
-            start_region,
-            1.0,
-            meshcat,
-            running_as_notebook=running_as_notebook,
+    if generate_prepick_region:
+        logger.info("Running Prepick Region IRIS")
+        start_common_options = create_default_common_iris_options_template(
+            containment_point=q_prepick, cspace_margin=0.02
         )
 
-    return {
-        "home_region": home_region,
-        "start_region": start_region,
-        "grasp_region": grasp_region,
-    }
+        iris_regions["prepick_region"] = create_iris_np2_region(
+            q_prepick, pick_scene_collision_checker, start_common_options
+        )
+        logger.info(
+            "Prepick Region Volume: %s",
+            calc_ellipsoid_volume(iris_regions["prepick_region"]),
+        )
+
+        if running_as_notebook:
+            AnimateIris(
+                diagram_welded,
+                context_welded,
+                plant_welded,
+                iris_regions["prepick_region"],
+                1.0,
+                meshcat,
+                running_as_notebook=running_as_notebook,
+            )
+
+    return iris_regions
 
 
 def generate_prepick_to_place_iris_regions(
@@ -630,11 +642,11 @@ def generate_prepick_to_place_iris_regions(
         q_prepick,
         place_scene_collision_checker,
         place_home_iris_options,
-        bounding_region=pick_iris_regions["start_region"],
+        bounding_region=pick_iris_regions["prepick_region"],
     )
 
     logger.info(
-        f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["start_region"])}"
+        f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["prepick_region"])}"
     )
     logger.info(f"New Volume: {calc_ellipsoid_volume(place_home_region)}")
 
@@ -781,9 +793,12 @@ GRIPPER_OPEN: float = 0.107
 GRIPPER_CLOSE: float = 0
 PLACE_Z_OFFSET = 0.2  # How far above (in meters) we place our target object on the place loc top bounding box
 GRASP_SAMPLES = 500  # Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
+
+PICK_IRIS_REGIONS_SAVE_PATH = Path("./media/iris_regions_to_grasp.yaml")
 USE_IRIS_CACHE_ON_FIRST_ITER = True  # Uses the IRIS cache from other runs to speed up the first command of this one.
+
 PICK_VELOCITY_LIMIT_FACTOR = 0.4  # What proportion of the robot's total speed we're allowed to go when picking up our object
-                                  # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
+# 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
 PLACE_VELOCITY_LIMIT_FACTOR = 0.4  # What proportion of the robot's total speed we're allowed to go when placing our object
 
 #########
@@ -1016,6 +1031,7 @@ reset_plant_to_q_nominal(main_scene)
 pick_scene_collision_checker = get_pick_collision_checker(plant, plant_context)
 
 # ## Motion Planning between Initial to Grasp
+using_home_cache = USE_IRIS_CACHE_ON_FIRST_ITER and True
 pick_iris_regions = generate_grasp_to_pick_iris_regions(
     Q_INITIAL,
     q_grasp,
@@ -1025,22 +1041,22 @@ pick_iris_regions = generate_grasp_to_pick_iris_regions(
     plant_welded,
     pick_scene_collision_checker,
     meshcat,
+    generate_home_region=(not using_home_cache),
 )
 
-pick_iris_regions_save_path = Path("./media/iris_regions_to_grasp.yaml")
-SaveIrisRegionsYamlFile(pick_iris_regions_save_path, pick_iris_regions)
+if using_home_cache:
+    pick_iris_regions_cache = LoadIrisRegionsYamlFile(PICK_IRIS_REGIONS_SAVE_PATH)
+    # Reuse the home region from our cache.
+    pick_iris_regions["home_region"] = pick_iris_regions_cache["home_region"]
 
-
-pick_iris_regions = LoadIrisRegionsYamlFile(pick_iris_regions_save_path)
-# home_region = pick_iris_regions["home_region"]
-# start_region = pick_iris_regions["start_region"]
-# grasp_region = pick_iris_regions["grasp_region"]
+# Save Cache
+SaveIrisRegionsYamlFile(PICK_IRIS_REGIONS_SAVE_PATH, pick_iris_regions)
 
 
 q_pick_traj = gcs_trajopt_from_start_to_goal(
     plant_welded,
     pick_iris_regions["home_region"],
-    pick_iris_regions["start_region"],
+    pick_iris_regions["prepick_region"],
     pick_iris_regions["grasp_region"],
     Q_INITIAL,
     q_grasp,
@@ -1051,7 +1067,7 @@ q_pick_traj = gcs_trajopt_from_start_to_goal(
 wsg_pick_traj = create_wsg_companion_traj(q_pick_traj, GRIPPER_OPEN)
 
 
-# q_pick_to_prepick_traj = gcs_trajopt_from_start_to_goal(plant_welded, iris_regions["grasp_region"], iris_regions["home_region"], iris_regions["start_region"],
+# q_pick_to_prepick_traj = gcs_trajopt_from_start_to_goal(plant_welded, iris_regions["grasp_region"], iris_regions["home_region"], iris_regions["prepick_region"],
 #                                q_grasp, q_prepick, debug=True, debug_station_and_root_context=(station_welded, context_welded))
 
 
