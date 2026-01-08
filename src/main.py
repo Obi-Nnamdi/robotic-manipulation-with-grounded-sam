@@ -238,7 +238,7 @@ def get_pick_collision_checker(plant, plant_context):
 # Save model (for debugging)
 def save_convex_hull(
     model_convex_hull: trimesh.Trimesh,
-    save_path="./media/model_convex_hull.obj",
+    save_path: str = "./media/model_convex_hull.obj",
 ) -> Path:
     obj_file_info = trimesh.exchange.obj.export_obj(model_convex_hull)  # type: ignore
     obj_save_path = Path(save_path)
@@ -249,7 +249,9 @@ def save_convex_hull(
 
 
 # Displaying the a convex hull in meshcat
-def display_convex_hull_meshcat(meshcat, model_convex_hull, obj_save_path):
+def display_convex_hull_meshcat(
+    meshcat: Meshcat, model_convex_hull: trimesh.Trimesh, obj_save_path: Path
+):
     drake_convex_hull = ReadObjToTriangleSurfaceMesh(obj_save_path)
     meshcat.SetObject(
         "pick/segmented_obj_convex_hull",
@@ -276,6 +278,30 @@ def display_grasp_candidate(
     # Simulate an open gripper
     SetStationConfiguration(q_grasp, 0.1, main_scene.plant_context, main_scene.plant)
     main_scene.diagram.ForcedPublish(main_scene.context)
+
+
+def visualize_pick_point_clouds(
+    meshcat: Meshcat,
+    cam_point_clouds_pick_obj: dict[str, PointCloud],
+    model_point_cloud: PointCloud,
+):
+    logger.info("Showing Pick Point Clouds in Meshcat")
+    # visualize our point clouds
+    for i, (cam_name, masked_pc) in enumerate(cam_point_clouds_pick_obj.items()):
+        # visualize the point clouds
+        meshcat.SetObject(
+            f"pick/target_object_masked_pcs/{cam_name}",
+            masked_pc.VoxelizedDownSample(voxel_size=0.005),
+            point_size=0.005,
+            rgba=random_RGBA(),
+        )  # type: ignore
+
+    meshcat.SetObject(
+        "pick/target_object_point_cloud",
+        model_point_cloud,
+        point_size=0.05,
+        rgba=Rgba(1, 0, 0),
+    )  # type: ignore
 
 
 # visualize the masked point clouds and the concatenated ones
@@ -520,32 +546,11 @@ aggressive_filter_thresh = 0.004  # can be 0.005 but you have a some more outlie
 down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
     down_sampled_pcd, radius=aggressive_filter_thresh, min_neighbors=2
 )
-
-# %% [markdown]
-# ### Displaying Point Clouds
-
-# %%
-logger.info("Showing Pick Point Clouds in Meshcat")
-# visualize our point clouds
-for i, (cam_name, masked_pc) in enumerate(cam_point_clouds_pick_obj.items()):
-    # visualize the point clouds
-    meshcat.SetObject(
-        f"pick/target_object_masked_pcs/{cam_name}",
-        masked_pc.VoxelizedDownSample(voxel_size=0.005),
-        point_size=0.005,
-        rgba=random_RGBA(),
-    )  # type: ignore
-
 model_point_cloud = down_sampled_pcd
-meshcat.SetObject(
-    "pick/target_object_point_cloud",
-    model_point_cloud,
-    point_size=0.05,
-    rgba=Rgba(1, 0, 0),
-)  # type: ignore
+visualize_pick_point_clouds(meshcat, cam_point_clouds_pick_obj, model_point_cloud)
 
 # %% [markdown]
-# ## Trimesh Sampling of Points to find Antipodal Graps
+# ## Trimesh Sampling of Points to find Antipodal Grasps
 
 # %%
 trimesh_model_pc = convert_drake_pc_to_trimesh_pc(model_point_cloud)
