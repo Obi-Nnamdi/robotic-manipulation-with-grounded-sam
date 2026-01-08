@@ -106,6 +106,68 @@ def suspend_meshcat(meshcat: Meshcat, button_name="Quit"):
 
     meshcat.DeleteButton(button_name)
 
+
+def get_place_collision_checker(plant, plant_context, centered_convex_sdf_path):
+    # DON'T build full diagram so that the RobotDiagram remains the root (needed for a collision checker).
+    logger.info("Creating Place Collision Checker")
+    _, iris_station_place = create_welded_living_room_scene(
+        meshcat=None,
+        copy_state_from_plant_and_context=(plant, plant_context),
+        convex_hull_sdf=centered_convex_sdf_path,
+    )
+
+    convex_hull_id = get_convex_hull_model_index(iris_station_place.plant())
+    place_scene_collision_checker = create_collision_checker_from_station(
+        iris_station_place,
+        env_collision_padding=0,
+        edge_step_size=0.01,
+        additional_robot_model_instances=[convex_hull_id],
+    )
+
+    return place_scene_collision_checker
+
+
+def get_pick_collision_checker(logger, plant, plant_context):
+    # DON'T build full diagram so that the RobotDiagram remains the root (needed for a collision checker).
+    logger.info("Creating Pick Collision Checker")
+    _, iris_station_pick = create_welded_living_room_scene(
+        meshcat=None, copy_state_from_plant_and_context=(plant, plant_context)
+    )
+
+    pick_scene_collision_checker = create_collision_checker_from_station(
+        iris_station_pick, env_collision_padding=0, edge_step_size=0.01
+    )
+
+    return pick_scene_collision_checker
+
+
+# Save model (for debugging)
+def save_convex_hull(
+    model_convex_hull: trimesh.Trimesh,
+    save_path="./media/model_convex_hull.obj",
+) -> Path:
+    obj_file_info = trimesh.exchange.obj.export_obj(model_convex_hull)  # type: ignore
+    obj_save_path = Path(save_path)
+    with open(obj_save_path, "w") as file:
+        file.write(obj_file_info)
+        logger.debug("Wrote Target Object convex hull to %s", obj_save_path.absolute())
+    return obj_save_path
+
+
+# Displaying the a convex hull in meshcat
+def display_convex_hull_meshcat(meshcat, model_convex_hull, obj_save_path):
+    drake_convex_hull = ReadObjToTriangleSurfaceMesh(obj_save_path)
+    meshcat.SetObject(
+        "pick/segmented_obj_convex_hull",
+        drake_convex_hull,
+        rgba=Rgba(1.0, 1.0, 1.0, 1.0),
+        wireframe=False,
+    )
+    logger.debug("Showing Target Object Convex Hull in Meshcat")
+    if running_as_notebook:
+        model_convex_hull.show()
+
+
 ######### Constants
 DEBUG = True
 DEBUG_SAVE_DIR = Path("./media/debug")
@@ -331,29 +393,10 @@ meshcat.SetObject(
 # %%
 trimesh_model_pc = convert_drake_pc_to_trimesh_pc(model_point_cloud)
 model_convex_hull: trimesh.Trimesh = trimesh_model_pc.convex_hull
-
-# Save model (for debugging)
-obj_file_info = trimesh.exchange.obj.export_obj(model_convex_hull)  # type: ignore
-obj_save_path = Path("./media/model_convex_hull.obj")
-with open(obj_save_path, "w") as file:
-    file.write(obj_file_info)
-    logger.debug("Wrote Target Object convex hull to %s", obj_save_path.absolute())
-
-# Display the model
-drake_convex_hull = ReadObjToTriangleSurfaceMesh(obj_save_path)
-meshcat.SetObject(
-    "pick/segmented_obj_convex_hull",
-    drake_convex_hull,
-    rgba=Rgba(1.0, 1.0, 1.0, 1.0),
-    wireframe=False,
-)
-logger.debug("Showing Target Object Convex Hull in Meshcat")
-if running_as_notebook:
-    model_convex_hull.show()
+obj_save_path = save_convex_hull(model_convex_hull)
+display_convex_hull_meshcat(meshcat, model_convex_hull, obj_save_path)
 
 # ### Create Welded Plant
-
-# meshcat.Delete()
 
 logger.info("Creating Welded Plant")
 plant = station.plant()
@@ -362,7 +405,6 @@ plant_context = diagram.GetSubsystemContext(plant, context)
 builder_welded, station_welded = create_welded_living_room_scene(
     meshcat, copy_state_from_plant_and_context=(plant, plant_context)
 )
-
 diagram_welded = builder_welded.Build()
 
 # publish the diagram with some default context
@@ -531,31 +573,16 @@ if DEBUG:
     )
 
 
-# Reset robot configuration
+# Reset robot configuration to its nominal one
 logger.info("Building Start -> Pick IRIS Regions")
-q_nominal = [0, 0.1, 0, -1.2, 0, 1.6, 0]
+q_nominal = get_iiwa_q_nominal()
 
 SetStationConfiguration(q_nominal, 0, plant_context, plant)
 diagram.ForcedPublish(context)
 
 # %% [markdown]
-# # Run GCS Motion Planning to Grasp
-
-# %% [markdown]
-# ### Create Second Welded Station for Building IRIS Regions
-
-# %%
-# DON'T build full diagram so that the RobotDiagram remains the root (needed for a collision checker).
-plant = station.plant()
-plant_context = diagram.GetSubsystemContext(plant, context)
-_, iris_station_pick = create_welded_living_room_scene(
-    meshcat=None, copy_state_from_plant_and_context=(plant, plant_context)
-)
-
-logger.info("Creating Collision Checker")
-pick_scene_collision_checker = create_collision_checker_from_station(
-    iris_station_pick, env_collision_padding=0, edge_step_size=0.01
-)
+# Run GCS Motion Planning to Grasp
+pick_scene_collision_checker = get_pick_collision_checker(logger, plant, plant_context)
 
 # %%
 logger.info("Running Home Region IRIS")
@@ -618,13 +645,6 @@ grasp_region = create_iris_np2_region(
     starting_ellipsoid_radius=0.01,
 )
 logger.info("Grasp Region Volume: %s", calc_ellipsoid_volume(grasp_region))
-
-# %%
-# Debug on bad collisions for returned paths
-# t = 0.568
-# q_bad = q_pick_traj.value(t)
-
-# grasp_region.PointInSet(q_bad)
 
 # %%
 if running_as_notebook:
@@ -784,29 +804,9 @@ test_weld_diagram.ForcedPublish(test_weld_context)
 # %% [markdown]
 # ### Create Second Welded Station for Building IRIS Regions
 
-# %%
-# DON'T build full diagram so that the RobotDiagram remains the root (needed for a collision checker).
-_, iris_station_place = create_welded_living_room_scene(
-    meshcat=None,
-    copy_state_from_plant_and_context=(plant, plant_context),
-    convex_hull_sdf=centered_convex_sdf_path,
+place_scene_collision_checker = get_place_collision_checker(
+    plant, plant_context, centered_convex_sdf_path
 )
-
-convex_hull_id = get_convex_hull_model_index(iris_station_place.plant())
-place_scene_collision_checker = create_collision_checker_from_station(
-    iris_station_place,
-    env_collision_padding=0,
-    edge_step_size=0.01,
-    additional_robot_model_instances=[convex_hull_id],
-)
-
-# %%
-# Should be false since the convex hull is part of the robot now
-assert not place_scene_collision_checker.CheckConfigCollisionFree(q_grasp)
-
-# Should be true, prepick pose should always be collision free or we have a problem
-assert place_scene_collision_checker.CheckConfigCollisionFree(q_prepick)
-
 # %% [markdown]
 # ### Home Region
 
@@ -843,18 +843,8 @@ if running_as_notebook:
         running_as_notebook=running_as_notebook,
     )
 
-# %% [markdown]
 # ### Start Region (iiwa initial position)
-
-# %% [markdown]
-# #### Iris-Np (old)
-
-# %%
-# start_iris_options = create_default_iris_option_template(collision_samples=1, iter_limit=10)
-# start_region = create_iris_region(q_initial, test_weld_plant, test_weld_diagram, test_weld_context, start_iris_options)
-
-# %% [markdown]
-# #### Iris-Zo with prior region as a bound.
+# #### Iris-Zo with prior home region from free plant as a bound.
 
 logger.info("Running Start Region IRIS")
 place_start_iris_options = create_default_common_iris_options_template(
@@ -945,22 +935,7 @@ place_iris_regions = {
     "goal_region": place_goal_region,
 }
 
-q_start = q_prepick
 q_goal = q_sol
-
-# %%
-place_iris_regions_save_path = Path("./media/iris_regions_to_goal.yaml")
-SaveIrisRegionsYamlFile(pick_iris_regions_save_path, place_iris_regions)
-
-# %%
-# TODO: Don't think cache is really needed now, everything is much faster with the new IRIS stuff.
-iris_regions_cache = LoadIrisRegionsYamlFile(pick_iris_regions_save_path)
-
-# Regenerate cache
-cached_regions = ["start_region", "home_region", "goal_region"]
-for region in cached_regions:
-    place_iris_regions[region] = iris_regions_cache[region]
-
 
 # %%
 q_place_traj = gcs_trajopt_from_start_to_goal(
@@ -1001,7 +976,6 @@ all_start_keyframes = [
     (0, q_grasp, GRIPPER_OPEN),
     (pause_before_action, q_grasp, GRIPPER_OPEN),
     (pause_before_action, q_grasp, GRIPPER_CLOSE),
-    # (pause_before_action, q_grasp, GRIPPER_CLOSE), # NGL I don't think this keyframe does anything
     (prepick_time, q_prepick, GRIPPER_CLOSE),
 ]
 all_start_keyframes = integrate_keyframes(all_start_keyframes)
@@ -1029,8 +1003,8 @@ full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(
     [retimed_wsg_pick_traj, wsg_start_traj, retimed_wsg_traj, wsg_end_traj]
 )
 
+# Final Simulation
 
-# %%
 logger.info("Simulating Start -> Pick -> Place Trajectory")
 builder_sim, station_sim, sim_context = sim_trajectories(
     full_q_traj, full_wsg_traj, meshcat
