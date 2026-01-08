@@ -113,7 +113,8 @@ LOG_SAVE_FILE = "main_log.log"
 GRIPPER_OPEN: float = 0.107
 GRIPPER_CLOSE: float = 0
 PLACE_Z_OFFSET = 0.2  # How far above (in meters) we place our target object on the place loc top bounding box
-
+GRASP_SAMPLES = 500  # Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
+USE_IRIS_CACHE_ON_FIRST_ITER = True  # Uses the IRIS cache from other runs to speed up the first command of this one.
 #########
 
 ##### SETUP ######
@@ -169,8 +170,9 @@ for log_name in logs_to_silence:
 logger.info("Initializing Script")
 
 pick_place_commands: list[PickPlaceCommandType] = [
+    ("light blue letter.", "white box bin."),
     ("mustard bottle on table.", "white box bin."),
-    # ("mustard bottle.", "white box bin."),
+    # ("mustard bottle.", "white box bin."), # Requires "base" grounding model
     # ("blue can.", "white box bin."),
 ]
 
@@ -383,7 +385,7 @@ X_WGsampled, _, q_grasp, q_prepick = sample_grasp(
     plant_welded,
     q_initial,
     plant_context_welded,
-    500,  # 1000 samples isn't too bad either
+    GRASP_SAMPLES,
     seed=10,
     plot_output=False,
 )
