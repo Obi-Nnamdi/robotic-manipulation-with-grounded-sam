@@ -1,6 +1,6 @@
 # Main Script for interacting with Pick and Place System
 # TODO: Define Commands, and implement main loop.
-# TODO: Have multiple meshcat instances (one showing sim, another showing perception)? Idk..
+# TODO: Add YAML caching for faster region generation
 
 from pydrake.all import (
     StartMeshcat,
@@ -524,6 +524,7 @@ if DEBUG:
 
 
 # Reset robot configuration
+logger.info("Building Start -> Pick IRIS Regions")
 q_nominal = [0, 0.1, 0, -1.2, 0, 1.6, 0]
 
 SetStationConfiguration(q_nominal, 0, plant_context, plant)
@@ -543,34 +544,18 @@ _, iris_station_pick = create_welded_living_room_scene(
     meshcat=None, copy_state_from_plant_and_context=(plant, plant_context)
 )
 
+logger.info("Creating Collision Checker")
 pick_scene_collision_checker = create_collision_checker_from_station(
     iris_station_pick, env_collision_padding=0, edge_step_size=0.01
 )
 
-
-# %% [markdown]
-# ## Create IRIS Regions
-
-# %% [markdown]
-# ### Home Region
-
-# %% [markdown]
-# #### Iris-Np (old)
-
 # %%
-# https://drake.mit.edu/doxygen_cxx/structdrake_1_1geometry_1_1optimization_1_1_iris_options.html
-home_iris_options = create_default_iris_option_template(iter_limit=10)
-# home_region = create_iris_region(q_nominal, plant_welded, diagram_welded, context_welded, home_iris_options)
-
-# %% [markdown]
-# #### IRIS-NP2
-
-# %%
-common_options = create_default_common_iris_options_template(
+logger.info("Running Home Region IRIS")
+home_common_options = create_default_common_iris_options_template(
     q_initial, iter_limit=10, epsilon=0.02
 )
 home_region = create_iris_np2_region(
-    q_initial, pick_scene_collision_checker, common_options
+    q_initial, pick_scene_collision_checker, home_common_options
 )
 home_region.MaximumVolumeInscribedEllipsoid().CalcVolume()
 
@@ -648,10 +633,8 @@ if running_as_notebook:
 # %% [markdown]
 # ### Start Region
 
-# %% [markdown]
-# #### Iris-Np 2
-
 # %%
+logger.info("Running Start Region IRIS")
 start_common_options = create_default_common_iris_options_template(containment_point=q_prepick, cspace_margin=0.02)
 
 start_region = create_iris_np2_region(
@@ -728,6 +711,8 @@ if DEBUG:
     logger.debug(f"Saving Meshcat output to {html_save_dir}")
     save_meshcat_html(meshcat, html_save_dir)
 
+
+logger.info("Building Pick -> Place IRIS Regions")
 # %%
 # Really quickly ensure that the plant is in its grasp config before creating the SDF
 # and that our main plant is also set the same way to avoid SDF creation mismatches.
@@ -822,7 +807,7 @@ assert place_scene_collision_checker.CheckConfigCollisionFree(q_prepick)
 #
 # Really fast, could play with parameters though.
 
-# %%
+logger.info("Running Home Region IRIS")
 place_home_iris_options = create_default_common_iris_options_template(
     containment_point=q_prepick
 )
@@ -863,7 +848,7 @@ if running_as_notebook:
 # %% [markdown]
 # #### Iris-Zo with prior region as a bound.
 
-# %%
+logger.info("Running Start Region IRIS")
 place_start_iris_options = create_default_common_iris_options_template(
     containment_point=q_initial, epsilon=0.05
 )
@@ -898,6 +883,7 @@ if running_as_notebook:
 
 # %%
 # Eventually we'll do perception to figure this out, but for now hardcode it
+logger.info("Running Goal Region IRIS")
 goal_pos_world = full_goal_pos_place
 
 # Gripper y-axis should be pointing (roughly) downwards.
@@ -917,7 +903,7 @@ X_WGfinal = gripper_frame_test_weld.CalcPoseInWorld(test_weld_plant_context)
 AddMeshcatTriad(meshcat, "goal_pos", X_PT=X_WGfinal, opacity=0.5)
 
 # Create IRIS-NP-2 Region
-# TODO: Try and get away with as high as an eps as you can honestly
+# NOTE: Try and get away with as high as an eps as you can honestly
 place_goal_iris_options = create_default_common_iris_options_template(
     q_sol, epsilon=0.05
 )
