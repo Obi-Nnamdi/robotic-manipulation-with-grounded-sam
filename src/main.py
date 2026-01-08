@@ -43,6 +43,7 @@ from helpers import (
     random_RGBA,
     get_iiwa_model_instance_index,
     get_convex_hull_model_index,
+    save_meshcat_html,
 )
 from grasps import sample_grasp, compute_prepick_pose
 from motion_planning import (
@@ -102,11 +103,14 @@ def suspend_meshcat(meshcat: Meshcat, button_name="Quit"):
 
     meshcat.DeleteButton(button_name)
 
-
+######### Constants
 DEBUG = True
 DEBUG_SAVE_DIR = Path("./media/debug")
 os.makedirs(DEBUG_SAVE_DIR, exist_ok=True)
+GRIPPER_OPEN: float = 0.107
+GRIPPER_CLOSE: float = 0
 
+#########
 # For Mac, add our homebrew folder to the PATH (needed for pydot render diagrams)
 current_path = os.environ["PATH"]
 os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
@@ -164,6 +168,8 @@ logger.info("Commands")
 # %%
 # Start meshcat for visualization
 meshcat = StartMeshcat()
+assert isinstance(meshcat, Meshcat)
+
 logger.debug("Click the link above to open Meshcat in your browser!")
 
 
@@ -243,18 +249,6 @@ cam_point_clouds_pick_obj: dict[str, PointCloud] = (
 )
 logger.debug("Target Object Camera Point Clouds: %s", cam_point_clouds_pick_obj)
 
-# %%
-for i, (cam_name, masked_pc) in enumerate(cam_point_clouds_pick_obj.items()):
-    down_sampled_pcd = masked_pc.VoxelizedDownSample(voxel_size=0.005)
-
-    # visualize the point clouds
-    meshcat.SetObject(
-        f"{cam_name}_masked_pc",
-        down_sampled_pcd,
-        point_size=0.005,
-        rgba=Rgba(1 - 0.33 * i, 1, 0.33 * i),
-    )
-
 # %% [markdown]
 # # Combining Point Clouds and Sampling Grasps
 
@@ -299,12 +293,24 @@ down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
 # ### Displaying Point Clouds
 
 # %%
-logger.info("Showing Object Point Cloud in Meshcat")
+logger.info("Showing Pick Point Clouds in Meshcat")
+# visualize our point clouds
+for i, (cam_name, masked_pc) in enumerate(cam_point_clouds_pick_obj.items()):
+    # visualize the point clouds
+    meshcat.SetObject(
+        f"pick/target_object_masked_pcs/{cam_name}",
+        masked_pc.VoxelizedDownSample(voxel_size=0.005),
+        point_size=0.005,
+        rgba=random_RGBA(),
+    )  # type: ignore
+
 model_point_cloud = down_sampled_pcd
-# visualize the concatenated point clouds
 meshcat.SetObject(
-    "object_point_cloud", model_point_cloud, point_size=0.05, rgba=Rgba(1, 0, 0)
-)
+    "pick/target_object_point_cloud",
+    model_point_cloud,
+    point_size=0.05,
+    rgba=Rgba(1, 0, 0),
+)  # type: ignore
 
 # %% [markdown]
 # ## Trimesh Sampling of Points to find Antipodal Graps
@@ -323,7 +329,7 @@ with open(obj_save_path, "w") as file:
 # Display the model
 drake_convex_hull = ReadObjToTriangleSurfaceMesh(obj_save_path)
 meshcat.SetObject(
-    "segmented_obj_convex_hull",
+    "pick/segmented_obj_convex_hull",
     drake_convex_hull,
     rgba=Rgba(1.0, 1.0, 1.0, 1.0),
     wireframe=False,
@@ -332,12 +338,9 @@ logger.debug("Showing Target Object Convex Hull in Meshcat")
 if running_as_notebook:
     model_convex_hull.show()
 
-# %% [markdown]
 # ### Create Welded Plant
 
-# %%
-# Second station
-meshcat.Delete()
+# meshcat.Delete()
 
 logger.info("Creating Welded Plant")
 plant = station.plant()
@@ -432,16 +435,6 @@ cam_point_clouds_place: dict[str, PointCloud] = (
 # %%
 logger.debug("Place Location Point Clouds:", cam_point_clouds_place)
 # %%
-for i, (pc_name, masked_pc) in enumerate(cam_point_clouds_place.items()):
-    down_sampled_pcd = masked_pc.VoxelizedDownSample(voxel_size=0.005)
-
-    # visualize the point clouds
-    meshcat.SetObject(
-        f"{pc_name}_masked_pc", down_sampled_pcd, point_size=0.005, rgba=random_RGBA()
-    )
-
-
-# %%
 # Downsample and trim point clouds
 downsampled_place_pcs = [
     pc.VoxelizedDownSample(voxel_size=0.005) for pc in cam_point_clouds_place.values()
@@ -476,10 +469,22 @@ down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
 )
 
 # %%
-# visualize the concatenated point clouds
+# visualize the masked point clouds and the concatenated ones
+for i, (pc_name, masked_pc) in enumerate(cam_point_clouds_place.items()):
+    # visualize the point clouds
+    meshcat.SetObject(
+        f"place/place_loc_masked_pcs/{pc_name}",
+        masked_pc.VoxelizedDownSample(voxel_size=0.005),
+        point_size=0.005,
+        rgba=random_RGBA(),
+    )  # type: ignore
+
 meshcat.SetObject(
-    "place_loc_point_cloud", down_sampled_pcd_place, point_size=0.05, rgba=Rgba(1, 0, 0)
-)
+    "place/place_loc_point_cloud",
+    down_sampled_pcd_place,
+    point_size=0.05,
+    rgba=Rgba(0, 1, 0),
+)  # type: ignore
 
 # %%
 trimesh_place_pc = convert_drake_pc_to_trimesh_pc(merged_pcd_place)
@@ -502,21 +507,30 @@ full_goal_pos_place = np.array(
     [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + z_offset]
 )
 
-meshcat.SetObject("place_location", Sphere(0.02), random_RGBA())
-meshcat.SetTransform("place_location", RigidTransform(full_goal_pos_place))  # type: ignore
+meshcat.SetObject("place/place_location", Sphere(0.02), random_RGBA())
+meshcat.SetTransform("place/place_location", RigidTransform(full_goal_pos_place))  # type: ignore
 
-# %% [markdown]
-# # Run GCS Motion Planning to Grasp
+if DEBUG:
+    # Quickly save meshcat output
+    SetStationConfiguration(q_grasp, GRIPPER_OPEN, plant_context, plant)
+    diagram.ForcedPublish(context)
 
-# %% [markdown]
-# ### Reset Robot Configuration
+    html_save_dir = DEBUG_SAVE_DIR / "perception_results_meshcat.html"
+    save_meshcat_html(meshcat, html_save_dir)
+    logger.info(
+        "Saved Meshcat Results from Perception Pipeline at '%s'",
+        html_save_dir.absolute(),
+    )
 
-# %%
+
 # Reset robot configuration
 q_nominal = [0, 0.1, 0, -1.2, 0, 1.6, 0]
 
 SetStationConfiguration(q_nominal, 0, plant_context, plant)
 diagram.ForcedPublish(context)
+
+# %% [markdown]
+# # Run GCS Motion Planning to Grasp
 
 # %% [markdown]
 # ### Create Second Welded Station for Building IRIS Regions
@@ -702,30 +716,17 @@ q_pick_traj = gcs_trajopt_from_start_to_goal(
 # pick_time = 1.5 # Don't do a retime for now
 pick_time = q_pick_traj.end_time()  # Don't do a retime for now
 retimed_q_pick_traj = retime_gcs_trajectory(q_pick_traj, pick_time)
-opened, closed = 0.107, 0.0  # defined twice I know (have constants file?)
-retimed_wsg_pick_traj = create_wsg_companion_traj(retimed_q_pick_traj, opened)
+retimed_wsg_pick_traj = create_wsg_companion_traj(retimed_q_pick_traj, GRIPPER_OPEN)
 
 
-builder_sim, station_sim, sim_context = sim_trajectories(
-    retimed_q_pick_traj, retimed_wsg_pick_traj, meshcat
-)
-
-# %%
-# Simulate Prepick Traj (not done since we're using a naive solution rn)
-# # Make a new plant
-# prepick_time = .2
-# retimed_q_pick_traj = retime_gcs_trajectory(q_pick_traj, pick_time)
-# opened, closed = 0.107, 0.0 # defined twice I know (have constants file?)
-# retimed_wsg_pick_traj = create_wsg_companion_traj(retimed_q_pick_traj, opened)
-
-
-# builder_sim, station_sim, sim_context = sim_trajectories(retimed_q_pick_traj, retimed_wsg_pick_traj, meshcat)
-
-# %% [markdown]
-# # Motion plan from Grasp to Goal
-
-# %% [markdown]
-# ## Create Plant with welded obj
+if DEBUG:
+    logger.info("Simulating Start to Grasp Trajectory")
+    builder_sim, station_sim, sim_context = sim_trajectories(
+        retimed_q_pick_traj, retimed_wsg_pick_traj, meshcat
+    )
+    html_save_dir = DEBUG_SAVE_DIR / "start_to_grasp_meshcat.html"
+    logger.debug(f"Saving Meshcat output to {html_save_dir}")
+    save_meshcat_html(meshcat, html_save_dir)
 
 # %%
 # Really quickly ensure that the plant is in its grasp config before creating the SDF
@@ -991,11 +992,10 @@ q_place_traj = gcs_trajopt_from_start_to_goal(
 # retimed_duration = 3
 retimed_duration = q_place_traj.end_time()
 retimed_q_traj = retime_gcs_trajectory(q_place_traj, retimed_duration)
-retimed_wsg_traj = create_wsg_companion_traj(retimed_q_traj, closed)
+retimed_wsg_traj = create_wsg_companion_traj(retimed_q_traj, GRIPPER_CLOSE)
 
 # %%
 # Gripper values for traj
-opened, closed = 0.107, 0.0
 pause_before_action = 0.5  # pause BEFORE close/open
 pause_after_action = 0.5  # pause AFTER  close/open
 prepick_time = 0.5
@@ -1004,11 +1004,11 @@ reset_time = 1  # How much time we give ourselves to reset back to our initial p
 # %%
 # Grab object before moving.
 all_start_keyframes = [
-    (0, q_grasp, opened),
-    (pause_before_action, q_grasp, opened),
-    (pause_before_action, q_grasp, closed),
-    # (pause_before_action, q_grasp, closed), # NGL I don't think this keyframe does anything
-    (prepick_time, q_prepick, closed),
+    (0, q_grasp, GRIPPER_OPEN),
+    (pause_before_action, q_grasp, GRIPPER_OPEN),
+    (pause_before_action, q_grasp, GRIPPER_CLOSE),
+    # (pause_before_action, q_grasp, GRIPPER_CLOSE), # NGL I don't think this keyframe does anything
+    (prepick_time, q_prepick, GRIPPER_CLOSE),
 ]
 all_start_keyframes = integrate_keyframes(all_start_keyframes)
 
@@ -1016,11 +1016,11 @@ q_start_traj, wsg_start_traj = build_trajs_from_keyframes(all_start_keyframes)
 
 # Drop object, then manuever back to start position
 all_end_keyframes = [
-    (0, q_goal, closed),
-    (pause_after_action, q_goal, closed),
-    (pause_after_action, q_goal, opened),
-    (pause_after_action, q_goal, opened),
-    (reset_time, q_initial, opened),
+    (0, q_goal, GRIPPER_CLOSE),
+    (pause_after_action, q_goal, GRIPPER_CLOSE),
+    (pause_after_action, q_goal, GRIPPER_OPEN),
+    (pause_after_action, q_goal, GRIPPER_OPEN),
+    (reset_time, q_initial, GRIPPER_OPEN),
 ]
 
 all_end_keyframes = integrate_keyframes(all_end_keyframes)
@@ -1037,7 +1037,7 @@ full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(
 
 
 # %%
-
+logger.info("Simulating Start -> Pick -> Place Trajectory")
 builder_sim, station_sim, sim_context = sim_trajectories(
     full_q_traj, full_wsg_traj, meshcat
 )

@@ -31,6 +31,8 @@ from helpers import convert_depth_img_to_pc
 import matplotlib.pyplot as plt
 from manipulation import running_as_notebook
 
+from alive_progress import alive_it, alive_bar
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -226,7 +228,7 @@ def run_grounded_model_for_each_image(
             image=image,
             text_prompt=text_prompt,
         )
-        for image in images
+        for image in alive_it(images, title="Inference Progress: ")
     ]
 
 

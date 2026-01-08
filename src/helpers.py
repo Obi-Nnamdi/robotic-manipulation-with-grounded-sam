@@ -260,6 +260,8 @@ def SetStationConfiguration(
     """
     :param q_iiwa: (7,) tuple, joint angle of robots in radian.
     :param gripper_setpoint: float, gripper opening distance in meters.
+
+    Does not force publish diagram context.
     :return:
     """
     plant.SetPositions(
@@ -593,3 +595,8 @@ def get_all_camera_images(
         plt.savefig(plot_name)
         logger.debug(f"Saved plot to {plot_name}.")
     return camera_images
+
+
+def save_meshcat_html(meshcat: Meshcat, save_loc: os.PathLike):
+    with open(save_loc, "w") as f:
+        f.write(meshcat.StaticHtml())
