@@ -57,13 +57,11 @@ from grasps import sample_grasp, compute_prepick_pose
 from motion_planning import (
     solve_IK_at_pos_looking_down,
     AnimateIris,
-    retime_gcs_trajectory,
     integrate_keyframes,
     create_wsg_companion_traj,
     gcs_trajopt_from_start_to_goal,
     build_trajs_from_keyframes,
     sim_trajectories,
-    create_default_iris_option_template,
     create_default_common_iris_options_template,
     create_iris_np2_region,
     create_collision_checker_from_station,
@@ -883,7 +881,6 @@ if not os.path.exists("./media"):
 
 # ### Creating Living Room and Publishing Context
 main_scene = create_main_scene(meshcat)
-_, diagram, context, station, station_context, plant, plant_context = main_scene
 
 # Set up Perception Model
 grounded_sam_context = setup_grounded_sam()
@@ -899,8 +896,8 @@ logger.info("Rendering Scene Images")
 
 cameras = ["camera0", "camera1", "camera2", "camera3"]
 camera_images = get_all_camera_images(
-    station,
-    station_context,
+    main_scene.station,
+    main_scene.station_context,
     cameras,
     DEBUG,
     DEBUG_SAVE_DIR / "camera_rgb_image_plot.png",
@@ -932,7 +929,7 @@ plot_grounded_sam_results(
 
 cam_point_clouds_pick_obj: dict[str, PointCloud] = (
     convert_grounded_SAM_output_to_masked_pcs(
-        cameras, pick_obj_grounded_sam_results, station, context
+        cameras, pick_obj_grounded_sam_results, main_scene.station, main_scene.context
     )
 )
 logger.debug("Target Object Camera Point Clouds: %s", cam_point_clouds_pick_obj)
@@ -950,15 +947,7 @@ model_convex_hull: trimesh.Trimesh = convert_drake_pc_to_trimesh_pc(
 display_convex_hull_meshcat(meshcat, model_convex_hull)
 
 # ### Create Welded Scene
-(
-    _,
-    diagram_welded,
-    context_welded,
-    station_welded,
-    _,
-    plant_welded,
-    plant_context_welded,
-) = create_welded_scene(meshcat, main_scene)
+welded_scene = create_welded_scene(meshcat, main_scene)
 X_WObject = (
     RigidTransform()
 )  # Use the identity transform since the object is already in world space
@@ -967,9 +956,9 @@ logger.info("Sampling Grasps")
 X_WGsampled, _, q_grasp, q_prepick = sample_grasp(
     model_convex_hull,
     X_WObject,
-    plant_welded,
+    welded_scene.plant,
     Q_INITIAL,
-    plant_context_welded,
+    welded_scene.plant_context,
     GRASP_SAMPLES,
     seed=10,
     plot_output=False,
@@ -998,7 +987,7 @@ plot_grounded_sam_results(
 
 cam_point_clouds_place: dict[str, PointCloud] = (
     convert_grounded_SAM_output_to_masked_pcs(
-        cameras, place_loc_grounded_sam_results, station, context
+        cameras, place_loc_grounded_sam_results, main_scene.station, main_scene.context
     )
 )
 
@@ -1015,8 +1004,10 @@ visualize_place_bbox(meshcat, place_loc_bounding_box)
 
 if DEBUG:
     # Quickly save meshcat output with iiwa in grasp configuration
-    SetStationConfiguration(q_grasp, GRIPPER_OPEN, plant_context, plant)
-    diagram.ForcedPublish(context)
+    SetStationConfiguration(
+        q_grasp, GRIPPER_OPEN, main_scene.plant_context, main_scene.plant
+    )
+    main_scene.diagram.ForcedPublish(main_scene.context)
 
     html_save_dir = DEBUG_SAVE_DIR / "perception_results_meshcat.html"
     save_meshcat_html(meshcat, html_save_dir)
@@ -1031,7 +1022,9 @@ logger.info("Building Start -> Pick IRIS Regions")
 reset_plant_to_q_nominal(main_scene)
 
 # Run GCS Motion Planning to Grasp
-pick_scene_collision_checker = get_pick_collision_checker(plant, plant_context)
+pick_scene_collision_checker = get_pick_collision_checker(
+    main_scene.plant, main_scene.plant_context
+)
 
 # ## Motion Planning between Initial to Grasp
 using_home_cache = USE_IRIS_CACHE_ON_FIRST_ITER and True
@@ -1039,9 +1032,9 @@ pick_iris_regions = generate_start_to_pick_iris_regions(
     Q_INITIAL,
     q_grasp,
     q_prepick,
-    diagram_welded,
-    context_welded,
-    plant_welded,
+    welded_scene.diagram,
+    welded_scene.context,
+    welded_scene.plant,
     pick_scene_collision_checker,
     meshcat,
     generate_home_region=(not using_home_cache),
@@ -1058,19 +1051,19 @@ SaveIrisRegionsYamlFile(PICK_IRIS_REGIONS_SAVE_PATH, pick_iris_regions)
 
 
 q_pick_traj = gcs_trajopt_from_start_to_goal(
-    plant_welded,
+    welded_scene.plant,
     pick_iris_regions["home_region"],
     pick_iris_regions["prepick_region"],
     pick_iris_regions["grasp_region"],
     Q_INITIAL,
     q_grasp,
     debug=True,
-    debug_station_and_root_context=(station_welded, context_welded),
+    debug_station_and_root_context=(welded_scene.station, welded_scene.context),
     velocity_limit_factor=PICK_VELOCITY_LIMIT_FACTOR,
 )
 wsg_pick_traj = create_wsg_companion_traj(q_pick_traj, GRIPPER_OPEN)
 
-
+# TODO: Use planned prepick trajectory? Doesn't seem useful since it's so basic it can be done naively but idk
 # q_pick_to_prepick_traj = gcs_trajopt_from_start_to_goal(plant_welded, iris_regions["grasp_region"], iris_regions["home_region"], iris_regions["prepick_region"],
 #                                q_grasp, q_prepick, debug=True, debug_station_and_root_context=(station_welded, context_welded))
 
@@ -1090,38 +1083,37 @@ if DEBUG:
 logger.info("Building Pick -> Place IRIS Regions")
 
 # Really quickly ensure that the plant is in its grasp config before creating the SDF
-# and that our main plant is also set the same way to avoid SDF creation mismatches.
+# and that our main plant is also set the same way on import to avoid SDF creation mismatches.
 q_pick_goal = q_grasp
-plant_welded.SetPositions(plant_context_welded, q_pick_goal)
-plant.SetPositions(plant_context, get_iiwa_model_instance_index(plant), q_pick_goal)
-
-centered_convex_sdf_path = create_convex_hull_sdf(
-    model_convex_hull, plant_welded, plant_context_welded, mesh_padding_scale=1.2
+welded_scene.plant.SetPositions(welded_scene.plant_context, q_pick_goal)
+main_scene.plant.SetPositions(
+    main_scene.plant_context,
+    get_iiwa_model_instance_index(main_scene.plant),
+    q_pick_goal,
 )
 
+centered_convex_sdf_path = create_convex_hull_sdf(
+    model_convex_hull,
+    welded_scene.plant,
+    welded_scene.plant_context,
+    mesh_padding_scale=1.2,
+)
 
 meshcat.Delete()
 
-# Create our Scene for our convex hull
-# Copy from our OG plant to avoid re-sim
-# Update OG plant with our grasp config to copy from (avoid re-simulating)
+# Create our Scene where the convex hull is welded to our gripper for planning
 convex_hull_welded_gripper_scene = create_welded_scene(
     meshcat, main_scene, centered_convex_sdf_path, q_grasp
 )
-(
-    _,
-    test_weld_diagram,
-    test_weld_context,
-    test_weld_station,
-    _,
-    test_weld_plant,
-    test_weld_plant_context,
-) = convex_hull_welded_gripper_scene
 
 # ### Put Test-Weld Plant in prepick position
 X_WG_prepick = compute_prepick_pose(X_WGsampled)
-test_weld_plant.SetPositions(test_weld_plant_context, q_prepick)
-test_weld_diagram.ForcedPublish(test_weld_context)
+convex_hull_welded_gripper_scene.plant.SetPositions(
+    convex_hull_welded_gripper_scene.plant_context, q_prepick
+)
+convex_hull_welded_gripper_scene.diagram.ForcedPublish(
+    convex_hull_welded_gripper_scene.context
+)
 
 
 # Solve for our goal configuration when we're placing and display it in meshcat
@@ -1149,14 +1141,17 @@ place_iris_regions = generate_prepick_to_place_iris_regions(
 )
 
 q_place_traj = gcs_trajopt_from_start_to_goal(
-    test_weld_plant,
+    convex_hull_welded_gripper_scene.plant,
     place_iris_regions["home_region"],
     place_iris_regions["start_region"],
     place_iris_regions["goal_region"],
     q_prepick,
     q_goal,
     debug=True,
-    debug_station_and_root_context=(test_weld_station, test_weld_context),
+    debug_station_and_root_context=(
+        convex_hull_welded_gripper_scene.station,
+        convex_hull_welded_gripper_scene.context,
+    ),
     velocity_limit_factor=PLACE_VELOCITY_LIMIT_FACTOR,
 )
 wsg_place_traj = create_wsg_companion_traj(q_place_traj, GRIPPER_CLOSE)

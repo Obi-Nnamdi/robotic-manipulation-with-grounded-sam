@@ -302,6 +302,7 @@ def create_living_room_scene(
     with open(scenario_filename, "r") as f:
         scenario_data = f.read()
         # If we're not welding the gripper, add a schunk wsg controller to our scenario data.
+        # TODO: Hacky solution
         if not weld_gripper:
             scenario_data += "\n    gripper: !SchunkWsgDriver {}"
 
