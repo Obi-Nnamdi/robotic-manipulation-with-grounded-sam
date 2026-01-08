@@ -74,6 +74,7 @@ from typing import Tuple, Callable
 # Structure: (pick command, place command)
 PickPlaceCommandType = Tuple[str, str]
 
+
 def setup_grounded_sam():
     sam2_checkpoint = "./Grounded_SAM_2/checkpoints/sam2.1_hiera_tiny.pt"
     sam2_model_cfg = "configs/sam2.1/sam2.1_hiera_t.yaml"
@@ -127,7 +128,7 @@ def get_place_collision_checker(plant, plant_context, centered_convex_sdf_path):
     return place_scene_collision_checker
 
 
-def get_pick_collision_checker(logger, plant, plant_context):
+def get_pick_collision_checker(plant, plant_context):
     # DON'T build full diagram so that the RobotDiagram remains the root (needed for a collision checker).
     logger.info("Creating Pick Collision Checker")
     _, iris_station_pick = create_welded_living_room_scene(
@@ -166,6 +167,44 @@ def display_convex_hull_meshcat(meshcat, model_convex_hull, obj_save_path):
     logger.debug("Showing Target Object Convex Hull in Meshcat")
     if running_as_notebook:
         model_convex_hull.show()
+
+
+# visualize the masked point clouds and the concatenated ones
+def visualize_place_point_clouds(
+    meshcat: Meshcat,
+    cam_point_clouds_place: dict[str, PointCloud],
+    down_sampled_pcd_place: PointCloud,
+):
+    for i, (pc_name, masked_pc) in enumerate(cam_point_clouds_place.items()):
+        # visualize the point clouds
+        meshcat.SetObject(
+            f"place/place_loc_masked_pcs/{pc_name}",
+            masked_pc.VoxelizedDownSample(voxel_size=0.005),
+            point_size=0.005,
+            rgba=random_RGBA(),
+        )  # type: ignore
+
+    meshcat.SetObject(
+        "place/place_loc_point_cloud",
+        down_sampled_pcd_place,
+        point_size=0.05,
+        rgba=Rgba(0, 1, 0),
+    )  # type: ignore
+
+
+def visualize_place_location(meshcat: Meshcat, full_goal_pos_place: np.ndarray):
+    meshcat.SetObject("place/place_location", Sphere(0.02), random_RGBA())
+    meshcat.SetTransform("place/place_location", RigidTransform(full_goal_pos_place))
+
+
+def visualize_place_bbox(meshcat: Meshcat, place_bbox: trimesh.Trimesh):
+    meshcat.SetTriangleMesh(
+        "place/place_loc_bbox",
+        place_bbox.vertices.T,
+        place_bbox.faces.T,
+        wireframe=True,
+        wireframe_line_width=1.0,
+    )
 
 
 ######### Constants
@@ -519,32 +558,13 @@ down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
     down_sampled_pcd_place, radius=0.005, min_neighbors=2
 )
 
-# %%
-# visualize the masked point clouds and the concatenated ones
-for i, (pc_name, masked_pc) in enumerate(cam_point_clouds_place.items()):
-    # visualize the point clouds
-    meshcat.SetObject(
-        f"place/place_loc_masked_pcs/{pc_name}",
-        masked_pc.VoxelizedDownSample(voxel_size=0.005),
-        point_size=0.005,
-        rgba=random_RGBA(),
-    )  # type: ignore
-
-meshcat.SetObject(
-    "place/place_loc_point_cloud",
-    down_sampled_pcd_place,
-    point_size=0.05,
-    rgba=Rgba(0, 1, 0),
-)  # type: ignore
+visualize_place_point_clouds(meshcat, cam_point_clouds_place, down_sampled_pcd_place)
 
 # %%
 trimesh_place_pc = convert_drake_pc_to_trimesh_pc(merged_pcd_place)
-bounding_box: trimesh.primitives.Box = trimesh_place_pc.bounding_box
+place_loc_bounding_box: trimesh.primitives.Box = trimesh_place_pc.bounding_box
 
-if running_as_notebook:
-    bounding_box.show()
-
-bbox_verts = bounding_box.vertices
+bbox_verts = place_loc_bounding_box.vertices
 assert isinstance(bbox_verts, np.ndarray)
 z_verts = bbox_verts[:, 2]
 xy_verts = bbox_verts[:, 0:2]
@@ -557,8 +577,9 @@ full_goal_pos_place = np.array(
     [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + PLACE_Z_OFFSET]
 )
 
-meshcat.SetObject("place/place_location", Sphere(0.02), random_RGBA())
-meshcat.SetTransform("place/place_location", RigidTransform(full_goal_pos_place))  # type: ignore
+
+visualize_place_location(meshcat, full_goal_pos_place)
+visualize_place_bbox(meshcat, place_loc_bounding_box)
 
 if DEBUG:
     # Quickly save meshcat output
@@ -582,7 +603,7 @@ diagram.ForcedPublish(context)
 
 # %% [markdown]
 # Run GCS Motion Planning to Grasp
-pick_scene_collision_checker = get_pick_collision_checker(logger, plant, plant_context)
+pick_scene_collision_checker = get_pick_collision_checker(plant, plant_context)
 
 # %%
 logger.info("Running Home Region IRIS")
@@ -663,7 +684,9 @@ if running_as_notebook:
 
 # %%
 logger.info("Running Start Region IRIS")
-start_common_options = create_default_common_iris_options_template(containment_point=q_prepick, cspace_margin=0.02)
+start_common_options = create_default_common_iris_options_template(
+    containment_point=q_prepick, cspace_margin=0.02
+)
 
 start_region = create_iris_np2_region(
     q_prepick, pick_scene_collision_checker, start_common_options
@@ -893,7 +916,7 @@ q_sol = solve_IK_at_pos_looking_down(
     q_prepick,
 )
 
-assert(q_sol is not None)
+assert q_sol is not None
 
 # Extract the final solved pose and display it in meshcat
 test_weld_plant.SetPositions(test_weld_plant_context, q_sol)
