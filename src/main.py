@@ -68,7 +68,7 @@ import os
 from pathlib import Path
 import numpy as np
 
-from typing import Tuple
+from typing import Tuple, Callable
 
 # Structure: (pick command, place command)
 PickPlaceCommandType = Tuple[str, str]
@@ -128,13 +128,22 @@ logger.setLevel(logging.DEBUG)
 
 stream_handler = logging.StreamHandler(sys.stdout)
 consoleLogFormatter = logging.Formatter(
-    "%(asctime)s [%(name)s:%(lineno)d] [%(levelname)s] %(message)s",
+    "[%(name)s:%(lineno)d] [%(levelname)s] %(message)s",
     datefmt="%I:%M:%S %p",
 )
 stream_handler.setFormatter(consoleLogFormatter)
 stream_handler.setLevel(logging.INFO)  # What level do we want to see?
 logging.getLogger().addHandler(stream_handler)
 
+# Remove noisy log messages from other packages that log directly to the root logger.
+root_log_filter: Callable[[logging.LogRecord], bool] = lambda x: x.name != "root"
+drake_gltf_warning_filter: Callable[[logging.LogRecord], bool] = lambda log: not (
+    log.name == "drake" and log.levelno == logging.WARNING
+)
+stream_handler.addFilter(root_log_filter)
+stream_handler.addFilter(drake_gltf_warning_filter)
+
+# Silence other log sources outright
 logs_to_silence = [
     "matplotlib",
     "urllib3",
@@ -177,7 +186,6 @@ plant = station.plant()
 plant_context = plant.GetMyContextFromRoot(context)
 
 logger.info("Initializing Perception Model")
-
 
 # Set up model
 grounded_sam_context = setup_grounded_sam()

@@ -65,6 +65,10 @@ from helpers import (
 
 from pydrake.planning import GcsTrajectoryOptimization
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 # Using GCS.
 def solve_IK(
@@ -558,10 +562,10 @@ def gcs_trajopt_from_start_to_goal(
     traj, result = gcs.SolvePath(source, target, options)
 
     if result.is_success():
-        print("Path found successfully!")
+        logger.info("Path found successfully!")
 
         if debug_station_and_root_context is not None:
-            print("Displaying Path Traj in Meshcat")
+            logger.info("Displaying Path Traj in Meshcat")
             visualize_position_trajectory(traj, *debug_station_and_root_context)
 
         return traj
