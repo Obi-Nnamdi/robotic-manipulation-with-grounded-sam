@@ -49,7 +49,9 @@ def random_RGBA(seed: int | None = None) -> Rgba:
     """
     if seed is not None:
         np.random.seed(seed)
-    return Rgba(*trimesh.visual.color.to_float(trimesh.visual.random_color()).tolist())
+    return Rgba(
+        *trimesh.visual.color.to_float(trimesh.visual.random_color()).tolist() # pyright: ignore[reportAttributeAccessIssue]
+    )
 
 
 def plot_n_by_3_mat(points, newfig=True, num=1, marker="o", **plt_kwargs):
@@ -67,7 +69,7 @@ def plot_n_by_3_mat(points, newfig=True, num=1, marker="o", **plt_kwargs):
     ax.xaxis.set_inverted(True)  # Matches meshcat view better
     plt.ylabel("Y")
     ax.yaxis.set_inverted(True)  # Matches meshcat view better
-    ax.set_zlabel("Z")
+    ax.set_zlabel("Z") # pyright: ignore[reportAttributeAccessIssue]
 
 
 def get_iiwa_q_nominal() -> list[float]:
@@ -192,7 +194,7 @@ def convert_depth_img_to_pc(camera_info: CameraInfo, X_WC: RigidTransform, depth
     kTooClose = 0
     kTooFar = np.inf
 
-    depths = depth_image.data.ravel()
+    depths = depth_image.data.ravel() # pyright: ignore[reportAttributeAccessIssue]
 
     # Create mask for valid depth values (not too close or far)
     valid_depth_mask = ~((depths == kTooClose) | (depths == kTooFar))
@@ -267,12 +269,12 @@ def SetStationConfiguration(
     plant.SetPositions(
         context_plant,
         plant.GetModelInstanceByName("iiwa"),
-        q_iiwa,
+        q_iiwa, # pyright: ignore[reportArgumentType]
     )
     plant.SetPositions(
         context_plant,
         plant.GetModelInstanceByName("gripper"),
-        [-gripper_setpoint / 2, gripper_setpoint / 2],
+        [-gripper_setpoint / 2, gripper_setpoint / 2], # pyright: ignore[reportArgumentType]
     )
     logger.debug("Set iiwa positions to %s", q_iiwa)
     logger.debug("Set gripper position to %s", gripper_setpoint)
@@ -354,7 +356,7 @@ def create_living_room_scene(
                 (
                     gripper_body.scoped_name().to_string(),
                     convex_hull_body.scoped_name().to_string(),
-                )
+                ) # pyright: ignore[reportArgumentType]
             )
 
     def _prebuild_callback():
