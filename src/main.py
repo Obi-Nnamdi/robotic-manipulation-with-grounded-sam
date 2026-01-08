@@ -506,7 +506,7 @@ def find_q_goal(
 
 
 ####### MOTION PLANNING
-def generate_grasp_to_pick_iris_regions(
+def generate_start_to_pick_iris_regions(
     q_initial: np.ndarray,
     q_grasp: np.ndarray,
     q_prepick: np.ndarray,
@@ -518,6 +518,7 @@ def generate_grasp_to_pick_iris_regions(
     generate_home_region: bool = True,
     generate_prepick_region: bool = True,
     generate_grasp_region: bool = True,
+    grasp_region_epsilon=0.001,
 ) -> dict[str, HPolyhedron]:
     iris_regions = {}
 
@@ -554,7 +555,7 @@ def generate_grasp_to_pick_iris_regions(
             iter_limit=1,
             delta=0.01,
             cspace_margin=0.03,
-            epsilon=0.001,
+            epsilon=grasp_region_epsilon,
         )
 
         # Force q_grasp to be in there.
@@ -792,7 +793,9 @@ LOG_SAVE_FILE = "main_log.log"
 GRIPPER_OPEN: float = 0.107
 GRIPPER_CLOSE: float = 0
 PLACE_Z_OFFSET = 0.2  # How far above (in meters) we place our target object on the place loc top bounding box
+
 GRASP_SAMPLES = 500  # Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
+GRASP_IRIS_REGION_EPSILON = 0.001  # value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
 
 PICK_IRIS_REGIONS_SAVE_PATH = Path("./media/iris_regions_to_grasp.yaml")
 USE_IRIS_CACHE_ON_FIRST_ITER = True  # Uses the IRIS cache from other runs to speed up the first command of this one.
@@ -1032,7 +1035,7 @@ pick_scene_collision_checker = get_pick_collision_checker(plant, plant_context)
 
 # ## Motion Planning between Initial to Grasp
 using_home_cache = USE_IRIS_CACHE_ON_FIRST_ITER and True
-pick_iris_regions = generate_grasp_to_pick_iris_regions(
+pick_iris_regions = generate_start_to_pick_iris_regions(
     Q_INITIAL,
     q_grasp,
     q_prepick,
@@ -1042,6 +1045,7 @@ pick_iris_regions = generate_grasp_to_pick_iris_regions(
     pick_scene_collision_checker,
     meshcat,
     generate_home_region=(not using_home_cache),
+    grasp_region_epsilon=GRASP_IRIS_REGION_EPSILON,
 )
 
 if using_home_cache:
