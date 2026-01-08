@@ -21,6 +21,7 @@ from pydrake.all import (
     DiagramBuilder,
     SceneGraphCollisionChecker,
     HPolyhedron,
+    PiecewisePolynomial,
 )
 
 from manipulation.meshcat_utils import AddMeshcatTriad
@@ -719,8 +720,60 @@ def generate_prepick_to_place_iris_regions(
     return place_iris_regions
 
 
+def make_full_traj(
+    q_initial: np.ndarray,
+    q_grasp: np.ndarray,
+    q_prepick: np.ndarray,
+    q_goal: np.ndarray,
+    q_pick_traj: CompositeTrajectory,
+    wsg_pick_traj: PiecewisePolynomial,
+    q_place_traj: CompositeTrajectory,
+    wsg_place_traj: PiecewisePolynomial,
+    gripper_open_val: float,
+    gripper_closed_val: float,
+    pause_before_action: float = 0.5,  # pause BEFORE close/open
+    pause_after_action: float = 0.5,  # pause AFTER  close/open
+    prepick_time: float = 0.5,
+    reset_time: float = 1,  # How much time we give ourselves to reset back to our initial position
+) -> Tuple[CompositeTrajectory, CompositeTrajectory]:
+
+    # Grab object before moving.
+    all_start_keyframes = [
+        (0, q_grasp, gripper_open_val),
+        (pause_before_action, q_grasp, gripper_open_val),
+        (pause_before_action, q_grasp, gripper_closed_val),
+        (prepick_time, q_prepick, gripper_closed_val),
+    ]
+    all_start_keyframes = integrate_keyframes(all_start_keyframes)
+
+    q_start_traj, wsg_start_traj = build_trajs_from_keyframes(all_start_keyframes)
+
+    # Drop object, then manuever back to start position
+    all_end_keyframes = [
+        (0, q_goal, gripper_closed_val),
+        (pause_after_action, q_goal, gripper_closed_val),
+        (pause_after_action, q_goal, gripper_open_val),
+        (pause_after_action, q_goal, gripper_open_val),
+        (reset_time, q_initial, gripper_open_val),
+    ]
+
+    all_end_keyframes = integrate_keyframes(all_end_keyframes)
+
+    q_end_traj, wsg_end_traj = build_trajs_from_keyframes(all_end_keyframes)
+
+    # Use our original pick trajectories + our place trajectories
+    full_q_traj = CompositeTrajectory.AlignAndConcatenate(
+        [q_pick_traj, q_start_traj, q_place_traj, q_end_traj]
+    )
+    full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(
+        [wsg_pick_traj, wsg_start_traj, wsg_place_traj, wsg_end_traj]
+    )
+
+    return full_q_traj, full_wsg_traj
+
+
 ######### Constants
-DEBUG = True
+DEBUG = False
 Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 DEBUG_SAVE_DIR = Path("./media/debug")
 LOG_SAVE_FILE = "main_log.log"
@@ -729,6 +782,10 @@ GRIPPER_CLOSE: float = 0
 PLACE_Z_OFFSET = 0.2  # How far above (in meters) we place our target object on the place loc top bounding box
 GRASP_SAMPLES = 500  # Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
 USE_IRIS_CACHE_ON_FIRST_ITER = True  # Uses the IRIS cache from other runs to speed up the first command of this one.
+PICK_VELOCITY_LIMIT_FACTOR = 0.4  # What proportion of the robot's total speed we're allowed to go when picking up our object
+                                  # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
+PLACE_VELOCITY_LIMIT_FACTOR = 0.4  # What proportion of the robot's total speed we're allowed to go when placing our object
+
 #########
 
 ##### SETUP ######
@@ -989,28 +1046,21 @@ q_pick_traj = gcs_trajopt_from_start_to_goal(
     q_grasp,
     debug=True,
     debug_station_and_root_context=(station_welded, context_welded),
-    velocity_limit_factor=0.2,
+    velocity_limit_factor=PICK_VELOCITY_LIMIT_FACTOR,
 )
+wsg_pick_traj = create_wsg_companion_traj(q_pick_traj, GRIPPER_OPEN)
 
 
 # q_pick_to_prepick_traj = gcs_trajopt_from_start_to_goal(plant_welded, iris_regions["grasp_region"], iris_regions["home_region"], iris_regions["start_region"],
 #                                q_grasp, q_prepick, debug=True, debug_station_and_root_context=(station_welded, context_welded))
 
 
-# # Simulate Motion
-
-
+# Simulate Motion
 # Make a new plant
-# pick_time = 1.5 # Don't do a retime for now
-pick_time = q_pick_traj.end_time()  # Don't do a retime for now
-retimed_q_pick_traj = retime_gcs_trajectory(q_pick_traj, pick_time)
-retimed_wsg_pick_traj = create_wsg_companion_traj(retimed_q_pick_traj, GRIPPER_OPEN)
-
-
 if DEBUG:
     logger.info("Simulating Start to Grasp Trajectory")
     builder_sim, station_sim, sim_context = sim_trajectories(
-        retimed_q_pick_traj, retimed_wsg_pick_traj, meshcat
+        q_pick_traj, wsg_pick_traj, meshcat
     )
     html_save_dir = DEBUG_SAVE_DIR / "start_to_grasp_meshcat.html"
     logger.debug(f"Saving Meshcat output to {html_save_dir}")
@@ -1087,8 +1137,9 @@ q_place_traj = gcs_trajopt_from_start_to_goal(
     q_goal,
     debug=True,
     debug_station_and_root_context=(test_weld_station, test_weld_context),
-    velocity_limit_factor=0.4,
+    velocity_limit_factor=PLACE_VELOCITY_LIMIT_FACTOR,
 )
+wsg_place_traj = create_wsg_companion_traj(q_place_traj, GRIPPER_CLOSE)
 
 
 # current_sim_positions = plant_sim.GetPositions(plant_sim_context)
@@ -1097,50 +1148,17 @@ q_place_traj = gcs_trajopt_from_start_to_goal(
 # # Putting Everything together and Final Sim
 
 
-# Middle trajectory: Keep gripper closed for as long as the iiwa is moving.
-# retimed_duration = 3
-retimed_duration = q_place_traj.end_time()
-retimed_q_traj = retime_gcs_trajectory(q_place_traj, retimed_duration)
-retimed_wsg_traj = create_wsg_companion_traj(retimed_q_traj, GRIPPER_CLOSE)
-
-
-# Gripper values for traj
-pause_before_action = 0.5  # pause BEFORE close/open
-pause_after_action = 0.5  # pause AFTER  close/open
-prepick_time = 0.5
-reset_time = 1  # How much time we give ourselves to reset back to our initial position
-
-
-# Grab object before moving.
-all_start_keyframes = [
-    (0, q_grasp, GRIPPER_OPEN),
-    (pause_before_action, q_grasp, GRIPPER_OPEN),
-    (pause_before_action, q_grasp, GRIPPER_CLOSE),
-    (prepick_time, q_prepick, GRIPPER_CLOSE),
-]
-all_start_keyframes = integrate_keyframes(all_start_keyframes)
-
-q_start_traj, wsg_start_traj = build_trajs_from_keyframes(all_start_keyframes)
-
-# Drop object, then manuever back to start position
-all_end_keyframes = [
-    (0, q_goal, GRIPPER_CLOSE),
-    (pause_after_action, q_goal, GRIPPER_CLOSE),
-    (pause_after_action, q_goal, GRIPPER_OPEN),
-    (pause_after_action, q_goal, GRIPPER_OPEN),
-    (reset_time, Q_INITIAL, GRIPPER_OPEN),
-]
-
-all_end_keyframes = integrate_keyframes(all_end_keyframes)
-
-q_end_traj, wsg_end_traj = build_trajs_from_keyframes(all_end_keyframes)
-
-# Use our original pick trajectories + our place trajectories
-full_q_traj = CompositeTrajectory.AlignAndConcatenate(
-    [retimed_q_pick_traj, q_start_traj, retimed_q_traj, q_end_traj]
-)
-full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(
-    [retimed_wsg_pick_traj, wsg_start_traj, retimed_wsg_traj, wsg_end_traj]
+full_q_traj, full_wsg_traj = make_full_traj(
+    Q_INITIAL,
+    q_grasp,
+    q_prepick,
+    q_goal,
+    q_pick_traj,
+    wsg_pick_traj,
+    q_place_traj,
+    wsg_place_traj,
+    GRIPPER_OPEN,
+    GRIPPER_CLOSE,
 )
 
 # Final Simulation
