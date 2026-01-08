@@ -13,11 +13,13 @@ from pydrake.all import (
     LoadIrisRegionsYamlFile,
     SaveIrisRegionsYamlFile,
     CompositeTrajectory,
+    Meshcat,
 )
 
 from manipulation.meshcat_utils import AddMeshcatTriad
 
 from manipulation import running_as_notebook
+
 
 import logging
 import sys
@@ -25,8 +27,8 @@ import sys
 from model import (
     create_grounded_SAM_model,
     run_grounded_model_for_each_image,
-    visualize_grounded_sam_results_single_image,
     convert_grounded_SAM_output_to_masked_pcs,
+    plot_grounded_sam_results,
 )
 from helpers import (
     calc_ellipsoid_volume,
@@ -64,9 +66,12 @@ import trimesh
 
 import os
 from pathlib import Path
-import matplotlib.pyplot as plt
 import numpy as np
 
+from typing import Tuple
+
+# Structure: (pick command, place command)
+PickPlaceCommandType = Tuple[str, str]
 
 def setup_grounded_sam():
     sam2_checkpoint = "./Grounded_SAM_2/checkpoints/sam2.1_hiera_tiny.pt"
@@ -83,6 +88,19 @@ def setup_grounded_sam():
     )
 
     return grounded_sam_context
+
+
+def suspend_meshcat(meshcat: Meshcat, button_name="Quit"):
+    """
+    Pause execution of program to wait for user input on meshcat.
+    """
+    print(f"Press the '{button_name}' button in Meshcat to continue.")
+    meshcat.AddButton(button_name, "Escape")
+
+    while meshcat.GetButtonClicks(button_name) < 1:
+        pass
+
+    meshcat.DeleteButton(button_name)
 
 
 DEBUG = True
@@ -106,20 +124,33 @@ logging.basicConfig(
     filemode="w",
     level=logging.DEBUG,
 )
+logger.setLevel(logging.DEBUG)
 
 stream_handler = logging.StreamHandler(sys.stdout)
 consoleLogFormatter = logging.Formatter(
-    "%(asctime)s [%(name)s: %(levelname)s] %(message)s (Line %(lineno)d)",
+    "%(asctime)s [%(name)s:%(lineno)d] [%(levelname)s] %(message)s",
     datefmt="%I:%M:%S %p",
 )
 stream_handler.setFormatter(consoleLogFormatter)
 stream_handler.setLevel(logging.INFO)  # What level do we want to see?
 logging.getLogger().addHandler(stream_handler)
 
-# %% [markdown]
-# ### Meshcat Visualization
-#
-# As always, let's start Meshcat for our 3D visualization!
+logs_to_silence = [
+    "matplotlib",
+    "urllib3",
+]
+for log_name in logs_to_silence:
+    log_instance = logging.getLogger(log_name)
+    log_instance.setLevel(logging.WARNING)
+
+
+logger.info("Initializing Script")
+
+pick_place_commands: list[PickPlaceCommandType] = [
+    ("mustard bottle.", "white box bin.")
+]
+
+logger.info("Commands")
 
 # %%
 # Start meshcat for visualization
@@ -164,61 +195,48 @@ camera_images = get_all_camera_images(
     DEBUG_SAVE_DIR / "camera_rgb_image_plot.png",
 )
 
-# Reset robot configuration (do in actual Python file code)
+# Reset robot configuration
 q_nominal = get_iiwa_q_nominal()
 SetStationConfiguration(q_nominal, 0, plant_context, plant)
 diagram.ForcedPublish(context)
 logger.debug(f"Reset Robot Config to {q_nominal}")
 
 
-# Evaluate Perception Model on Images
-logger.info("Running Perception Model on Images:")
-
 # %%
 # Determines what object we're looking for.
 # text_prompt = "can of meat." # Works with base grounding model
-text_prompt = "mustard bottle."
+target_obj_text_prompt = "mustard bottle."
 
-grounded_sam_results = run_grounded_model_for_each_image(
+# Evaluate Perception Model on Images
+logger.info(
+    "Running Perception Model to find Target Object (%s):", target_obj_text_prompt
+)
+
+pick_obj_grounded_sam_results = run_grounded_model_for_each_image(
     grounded_sam_context=grounded_sam_context,
     images=camera_images,
-    text_prompt=text_prompt,
+    text_prompt=target_obj_text_prompt,
 )
 
-fig, axes = plt.subplots(
-    1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
+plot_grounded_sam_results(
+    cameras,
+    camera_images,
+    pick_obj_grounded_sam_results,
+    DEBUG_SAVE_DIR / "grounded_sam_result_plot_pick_obj.png",
 )
-
-for result, ax, camera_name, original_img in zip(
-    grounded_sam_results, axes, cameras, camera_images
-):
-    if result is not None:
-        annotated_img = visualize_grounded_sam_results_single_image(result)
-        ax.imshow(annotated_img)
-
-    else:
-        ax.imshow(original_img)
-
-    ax.set_title(f"{camera_name} Grounded Dino Segmentation")
-    ax.axis("off")
-
-if running_as_notebook:
-    plt.show()
-else:
-    plot_name = DEBUG_SAVE_DIR / "grounded_sam_result_plot.png"
-    plt.savefig(plot_name)
-    logger.debug(f"Saved plot to {plot_name}.")
 
 # Masking out Point Clouds
 
 # %%
-cam_point_clouds: dict[str, PointCloud] = convert_grounded_SAM_output_to_masked_pcs(
-    cameras, grounded_sam_results, station, context
+cam_point_clouds_pick_obj: dict[str, PointCloud] = (
+    convert_grounded_SAM_output_to_masked_pcs(
+        cameras, pick_obj_grounded_sam_results, station, context
+    )
 )
-logger.debug("Target Object Camera Point Clouds: %s", cam_point_clouds)
+logger.debug("Target Object Camera Point Clouds: %s", cam_point_clouds_pick_obj)
 
 # %%
-for i, (cam_name, masked_pc) in enumerate(cam_point_clouds.items()):
+for i, (cam_name, masked_pc) in enumerate(cam_point_clouds_pick_obj.items()):
     down_sampled_pcd = masked_pc.VoxelizedDownSample(voxel_size=0.005)
 
     # visualize the point clouds
@@ -236,24 +254,28 @@ for i, (cam_name, masked_pc) in enumerate(cam_point_clouds.items()):
 # Consolidate point clouds, crop, and downsample
 # Initial outlier pruning
 downsampled_pcs = {
-    cam: v.VoxelizedDownSample(voxel_size=0.005) for cam, v in cam_point_clouds.items()
+    cam: v.VoxelizedDownSample(voxel_size=0.005)
+    for cam, v in cam_point_clouds_pick_obj.items()
 }
 trimmed_pcs = [
     prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
     for pc in downsampled_pcs.values()
 ]
 # Reconcile point clouds
-target_object_pcs, remaining_pc_indices = reconcile_point_clouds(
+target_object_pcs, remaining_pc_indices_pick = reconcile_point_clouds(
     trimmed_pcs, radius=0.01, overlap_thresh=0.2
 )
 
 # What camera point cloud indices are remaining?
-remaining_pc_names = [
+remaining_pc_names_pick_obj = [
     pc_name
-    for i, pc_name in enumerate(cam_point_clouds.keys())
-    if i in remaining_pc_indices
+    for i, pc_name in enumerate(cam_point_clouds_pick_obj.keys())
+    if i in remaining_pc_indices_pick
 ]
-print(f"Remaining Point Clouds: {remaining_pc_names}")
+logger.info(
+    f"{len(remaining_pc_indices_pick)} Point Clouds remaining after Reconciliation."
+)
+logger.debug(f"Remaining Point Clouds: {remaining_pc_names_pick_obj}")
 
 merged_pcd = Concatenate(target_object_pcs)
 
@@ -269,6 +291,7 @@ down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
 # ### Displaying Point Clouds
 
 # %%
+logger.info("Showing Object Point Cloud in Meshcat")
 model_point_cloud = down_sampled_pcd
 # visualize the concatenated point clouds
 meshcat.SetObject(
@@ -287,6 +310,7 @@ obj_file_info = trimesh.exchange.obj.export_obj(model_convex_hull)  # type: igno
 obj_save_path = Path("./media/model_convex_hull.obj")
 with open(obj_save_path, "w") as file:
     file.write(obj_file_info)
+    logger.debug("Wrote Target Object convex hull to %s", obj_save_path.absolute())
 
 # Display the model
 drake_convex_hull = ReadObjToTriangleSurfaceMesh(obj_save_path)
@@ -296,6 +320,7 @@ meshcat.SetObject(
     rgba=Rgba(1.0, 1.0, 1.0, 1.0),
     wireframe=False,
 )
+logger.debug("Showing Target Object Convex Hull in Meshcat")
 if running_as_notebook:
     model_convex_hull.show()
 
@@ -306,6 +331,7 @@ if running_as_notebook:
 # Second station
 meshcat.Delete()
 
+logger.info("Creating Welded Plant")
 plant = station.plant()
 plant_context = diagram.GetSubsystemContext(plant, context)
 
@@ -327,14 +353,15 @@ q_initial = np.array(get_iiwa_q_nominal())
 X_WO = (
     RigidTransform()
 )  # Use the identity transform since the object is already in world space
-# 1000 samples isn't too bad either
+
+logger.info("Sampling Grasps")
 X_WGsampled, _, q_grasp, q_prepick = sample_grasp(
     model_convex_hull,
     X_WO,
     plant_welded,
     q_initial,
     plant_context_welded,
-    500,
+    500,  # 1000 samples isn't too bad either
     seed=10,
     plot_output=False,
 )
@@ -350,6 +377,7 @@ AddMeshcatTriad(meshcat, "Gripper Pos", X_PT=X_WGsampled, opacity=0.5)
 # Simulate an open gripper
 SetStationConfiguration(q_grasp, 0.1, plant_context, plant)
 diagram.ForcedPublish(context)
+logger.info("Displaying Grasp Candidate in Meshcat.")
 
 # %% [markdown]
 # # Run Perception Model to find Place location
@@ -371,48 +399,30 @@ diagram.ForcedPublish(context)
 place_text_prompt = "white box bin."
 # place_text_prompt = "shelf."
 
-grounded_sam_results_place = run_grounded_model_for_each_image(
+logger.info("Running Perception Model to find Place location (%s)", place_text_prompt)
+
+place_loc_grounded_sam_results = run_grounded_model_for_each_image(
     grounded_sam_context=grounded_sam_context,
     images=camera_images,
     text_prompt=place_text_prompt,
 )
 
-# %%
-import gc
-
-gc.collect()  # Remove all old plots
-
-# %%
-fig, axes = plt.subplots(
-    1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
+plot_grounded_sam_results(
+    cameras,
+    camera_images,
+    place_loc_grounded_sam_results,
+    DEBUG_SAVE_DIR / "grounded_sam_result_plot_place_loc.png",
 )
-
-for result, ax, camera_name, original_img in zip(
-    grounded_sam_results_place, axes, cameras, camera_images
-):
-    if result is not None:
-        annotated_img = visualize_grounded_sam_results_single_image(result)
-        ax.imshow(annotated_img)
-
-    else:
-        ax.imshow(original_img)
-
-    ax.set_title(f"{camera_name} Grounded Dino Segmentation")
-    ax.axis("off")
-
-if running_as_notebook:
-    plt.show()
 
 # %%
 cam_point_clouds_place: dict[str, PointCloud] = (
     convert_grounded_SAM_output_to_masked_pcs(
-        cameras, grounded_sam_results_place, station, context
+        cameras, place_loc_grounded_sam_results, station, context
     )
 )
 
 # %%
-print("Place Location Point Clouds:", cam_point_clouds_place)
-
+logger.debug("Place Location Point Clouds:", cam_point_clouds_place)
 # %%
 for i, (pc_name, masked_pc) in enumerate(cam_point_clouds_place.items()):
     down_sampled_pcd = masked_pc.VoxelizedDownSample(voxel_size=0.005)
@@ -444,7 +454,10 @@ remaining_pc_names_place = [
     for i, pc_name in enumerate(cam_point_clouds_place.keys())
     if i in remaining_place_pc_indices
 ]
-print(f"Remaining Point Clouds: {remaining_pc_names_place}")
+logger.debug(f"Remaining Point Clouds: {remaining_pc_names_place}")
+logger.info(
+    f"{len(remaining_pc_names_place)} Point Clouds remaining after Reconciliation."
+)
 
 merged_pcd_place = Concatenate(place_location_pcs)
 
@@ -560,7 +573,7 @@ if running_as_notebook:
 # %%
 # NOTE: When in doubt, increase precision by lowering epsilon and increasing cspace_margin to get more breathing room
 # Delta is also pretty good.
-print("Running Grasp Region IRIS")
+logger.info("Running Grasp Region IRIS")
 pick_grasp_common_options = create_default_common_iris_options_template(
     containment_point=q_grasp,
     iter_limit=1,
@@ -589,7 +602,7 @@ grasp_region = create_iris_np2_region(
     pick_grasp_common_options,
     starting_ellipsoid_radius=0.01,
 )
-print("Grasp Region Volume:", calc_ellipsoid_volume(grasp_region))
+logger.info("Grasp Region Volume: %s", calc_ellipsoid_volume(grasp_region))
 
 # %%
 # Debug on bad collisions for returned paths
@@ -612,16 +625,6 @@ if running_as_notebook:
 
 # %% [markdown]
 # ### Start Region
-
-# %% [markdown]
-# #### Iris-Np (Old)
-
-# %%
-start_iris_options = create_default_iris_option_template(
-    iter_limit=4, collision_samples=1
-)
-start_iris_options.configuration_obstacles = [home_region]
-# start_region = create_iris_region(q_prepick,  plant_welded, diagram_welded, context_welded, start_iris_options)
 
 # %% [markdown]
 # #### Iris-Np 2
@@ -823,11 +826,8 @@ place_home_region = create_iris_zo_region(
     bounding_region=pick_iris_regions["start_region"],
 )
 
-print(
-    f"Old Volume:",
-    pick_iris_regions["start_region"].MaximumVolumeInscribedEllipsoid().CalcVolume(),
-)
-print(f"New Volume:", place_home_region.MaximumVolumeInscribedEllipsoid().CalcVolume())
+logger.info(f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["start_region"])}")
+logger.info(f"New Volume: {calc_ellipsoid_volume(place_home_region)}")
 
 # %%
 if running_as_notebook:
@@ -867,11 +867,10 @@ place_start_region = create_iris_zo_region(
     bounding_region=pick_iris_regions["home_region"],
 )
 
-print(
-    f"Old Volume:",
-    pick_iris_regions["home_region"].MaximumVolumeInscribedEllipsoid().CalcVolume(),
+logger.info(
+    f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["home_region"])}",
 )
-print(f"New Volume:", place_start_region.MaximumVolumeInscribedEllipsoid().CalcVolume())
+logger.info(f"New Volume: {calc_ellipsoid_volume(place_start_region)}")
 
 # %%
 if running_as_notebook:
@@ -916,9 +915,9 @@ place_goal_iris_options = create_default_common_iris_options_template(
 place_goal_region = create_iris_np2_region(
     q_sol, place_scene_collision_checker, place_goal_iris_options
 )
-print(
-    "Goal Region Volume:",
-    place_goal_region.MaximumVolumeInscribedEllipsoid().CalcVolume(),
+logger.info(
+    "Goal Region Volume: %s",
+    calc_ellipsoid_volume(place_goal_region),
 )
 
 # %%
@@ -1035,11 +1034,4 @@ builder_sim, station_sim, sim_context = sim_trajectories(
     full_q_traj, full_wsg_traj, meshcat
 )
 
-
-print("Press the 'Quit' button in Meshcat to continue.")
-meshcat.AddButton("Quit", "Escape")
-
-while meshcat.GetButtonClicks("Quit") < 1:
-    pass
-
-meshcat.DeleteButton("Quit")
+suspend_meshcat(meshcat)

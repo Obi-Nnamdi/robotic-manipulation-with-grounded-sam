@@ -28,6 +28,12 @@ from supervision.draw.color import ColorPalette
 from PIL import Image
 from dataclasses import astuple, dataclass
 from helpers import convert_depth_img_to_pc
+import matplotlib.pyplot as plt
+from manipulation import running_as_notebook
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 # SELF-ADDED: Add grounding dino folder at the beginning of system path to get proper imports
 # Source - https://stackoverflow.com/a/77046671
@@ -268,8 +274,8 @@ def run_grounded_model_on_batch_images(
     print(f"{input_box_batch = }")
 
     masks, scores, logits = sam2_predictor.predict_batch(
-        point_coords_batch=None,
-        point_labels_batch=None,
+        point_coords_batch=None,  # type: ignore
+        point_labels_batch=None,  # type: ignore
         box_batch=input_box_batch,
         multimask_output=False,
     )
@@ -432,6 +438,36 @@ def visualize_grounded_sam_results_batch_images(
             )
 
     return annotated_images
+
+
+def plot_grounded_sam_results(
+    cameras: list[str],
+    camera_images: list[Image.Image],
+    grounded_sam_results: list[GroundedSAMResults | None],
+    save_location: os.PathLike | None = None,
+):
+    fig, axes = plt.subplots(
+        1, len(cameras), figsize=(5 * len(cameras), 4), constrained_layout=True
+    )
+    for result, ax, camera_name, original_img in zip(
+        grounded_sam_results, axes, cameras, camera_images
+    ):
+        if result is not None:
+            annotated_img = visualize_grounded_sam_results_single_image(result)
+            ax.imshow(annotated_img)
+
+        else:
+            ax.imshow(original_img)
+
+        ax.set_title(f"{camera_name} Grounded Dino Segmentation")
+        ax.axis("off")
+
+    if running_as_notebook:
+        plt.show()
+    elif save_location is not None:
+        plot_name = save_location
+        plt.savefig(plot_name)
+        logger.debug(f"Saved plot to {plot_name}.")
 
 
 if __name__ == "__main__":

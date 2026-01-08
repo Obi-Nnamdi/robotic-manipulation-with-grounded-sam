@@ -272,6 +272,8 @@ def SetStationConfiguration(
         plant.GetModelInstanceByName("gripper"),
         [-gripper_setpoint / 2, gripper_setpoint / 2],
     )
+    logger.debug("Set iiwa positions to %s", q_iiwa)
+    logger.debug("Set gripper position to %s", gripper_setpoint)
 
 
 def create_living_room_scene(

@@ -10,6 +10,9 @@ import numpy as np
 from motion_planning import solve_IK
 from helpers import get_gripper_frame_from_plant, plot_n_by_3_mat
 from typing import Tuple, List, Literal
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Structure: (point_1, point_2, normal_1, normal_2)
 AntipodeCandidateType = Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
@@ -184,6 +187,7 @@ def get_filtered_grasps(
     q_initial: np.ndarray,
     plant_context: Context,
     plot_output: bool = False,
+    log_level=logging.INFO,
 ) -> List[AntipodeSelectionType]:
     """
     Return a list of grasps filtered on the following criteria
@@ -192,7 +196,9 @@ def get_filtered_grasps(
         Points too close together are "false positives", that appear due to the numerics of the ray casting.
     (3) Collision:
     """
-    print(f"{len(candidate_list) = }")
+    log = lambda x: logger.log(log_level, x)
+    log(f"Number of Grasp Candidates: {len(candidate_list)}")
+
     non_antipodal_counter = 0
     distance_condition_counter = 0
     candidate_grasp_counter = 0
@@ -295,12 +301,12 @@ def get_filtered_grasps(
                 alpha=0.4,
             )
 
-    print(f"{distance_condition_counter = }")
-    print(f"{non_antipodal_counter = }")
-    print(f"{candidate_grasp_counter = }")
-    print(f"{collision_counter = }")
-    print(f"{prepick_collision_counter = }")
-    print(f"Found {len(filtered_candidates)} possible grasps.")
+    log(f"{distance_condition_counter = }")
+    log(f"{non_antipodal_counter = }")
+    log(f"{candidate_grasp_counter = }")
+    log(f"{collision_counter = }")
+    log(f"{prepick_collision_counter = }")
+    log(f"Found {len(filtered_candidates)} possible grasps.")
 
     return filtered_candidates
 
