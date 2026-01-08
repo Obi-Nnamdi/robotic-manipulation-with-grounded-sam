@@ -578,15 +578,15 @@ def get_all_camera_images(
         ax.set_title(f"{cam} rgb image")
         ax.axis("off")
 
+        # Save Image
+        pil_image = Image.fromarray(arr)
+        camera_images.append(
+            pil_image.convert("RGB")
+        )  # Properly format things to prevent them from breaking later
+
         if debug:
-            # Save Image
-            pil_image = Image.fromarray(arr)
-            camera_images.append(
-                pil_image.convert("RGB")
-            )  # Properly format things to prevent them from breaking later
             img_name = f"{Path.cwd()}/media/{cam}_rgb_image.png"
             pil_image.save(img_name)
-
             logger.debug(f"Saved image to {img_name}.")
 
     if debug:
