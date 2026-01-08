@@ -207,6 +207,29 @@ def visualize_place_bbox(meshcat: Meshcat, place_bbox: trimesh.Trimesh):
     )
 
 
+def get_bbox_from_drake_pc(pc: PointCloud):
+    trimesh_place_pc = convert_drake_pc_to_trimesh_pc(pc)
+    place_loc_bounding_box: trimesh.primitives.Box = trimesh_place_pc.bounding_box
+    return place_loc_bounding_box
+
+
+def get_place_goal_pos(place_loc_bounding_box: trimesh.Trimesh, z_offset: float):
+    bbox_verts = place_loc_bounding_box.vertices
+    assert isinstance(bbox_verts, np.ndarray)
+    z_verts = bbox_verts[:, 2]
+    xy_verts = bbox_verts[:, 0:2]
+
+    x_goal_pos, y_goal_pos = np.mean(xy_verts, axis=0)
+    z_goal_pos = float(np.max(z_verts))
+
+    x_offset = 0
+    full_goal_pos_place = np.array(
+        [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + z_offset]
+    )
+
+    return full_goal_pos_place
+
+
 ######### Constants
 DEBUG = True
 DEBUG_SAVE_DIR = Path("./media/debug")
@@ -560,29 +583,14 @@ down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
 
 visualize_place_point_clouds(meshcat, cam_point_clouds_place, down_sampled_pcd_place)
 
-# %%
-trimesh_place_pc = convert_drake_pc_to_trimesh_pc(merged_pcd_place)
-place_loc_bounding_box: trimesh.primitives.Box = trimesh_place_pc.bounding_box
-
-bbox_verts = place_loc_bounding_box.vertices
-assert isinstance(bbox_verts, np.ndarray)
-z_verts = bbox_verts[:, 2]
-xy_verts = bbox_verts[:, 0:2]
-
-x_goal_pos, y_goal_pos = np.mean(xy_verts, axis=0)
-z_goal_pos = float(np.max(z_verts))
-
-x_offset = 0
-full_goal_pos_place = np.array(
-    [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + PLACE_Z_OFFSET]
-)
-
+place_loc_bounding_box = get_bbox_from_drake_pc(merged_pcd_place)
+full_goal_pos_place = get_place_goal_pos(place_loc_bounding_box, PLACE_Z_OFFSET)
 
 visualize_place_location(meshcat, full_goal_pos_place)
 visualize_place_bbox(meshcat, place_loc_bounding_box)
 
 if DEBUG:
-    # Quickly save meshcat output
+    # Quickly save meshcat output with iiwa in grasp configuration
     SetStationConfiguration(q_grasp, GRIPPER_OPEN, plant_context, plant)
     diagram.ForcedPublish(context)
 
