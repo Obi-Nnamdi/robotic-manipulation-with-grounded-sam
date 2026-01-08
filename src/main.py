@@ -249,9 +249,8 @@ def save_convex_hull(
 
 
 # Displaying the a convex hull in meshcat
-def display_convex_hull_meshcat(
-    meshcat: Meshcat, model_convex_hull: trimesh.Trimesh, obj_save_path: Path
-):
+def display_convex_hull_meshcat(meshcat: Meshcat, model_convex_hull: trimesh.Trimesh):
+    obj_save_path = save_convex_hull(model_convex_hull)
     drake_convex_hull = ReadObjToTriangleSurfaceMesh(obj_save_path)
     meshcat.SetObject(
         "pick/segmented_obj_convex_hull",
@@ -342,6 +341,98 @@ def visualize_place_bbox(meshcat: Meshcat, place_bbox: trimesh.Trimesh):
     )
 
 
+#### Reconciliation
+
+
+def get_pick_obj_point_cloud(
+    cam_point_clouds_pick_obj: dict[str, PointCloud],
+    voxel_size=0.005,
+    aggressive_filter_thresh=0.004,
+) -> PointCloud:
+    """
+    Consolidate point clouds, reconcile, and downsample to get our final point cloud
+    for our target object.
+    """
+    downsampled_pcs = {
+        cam: v.VoxelizedDownSample(voxel_size=voxel_size)
+        for cam, v in cam_point_clouds_pick_obj.items()
+    }
+    # Initial outlier pruning
+    trimmed_pcs = [
+        prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
+        for pc in downsampled_pcs.values()
+    ]
+    # Reconcile point clouds
+    target_object_pcs, remaining_pc_indices_pick = reconcile_point_clouds(
+        trimmed_pcs, radius=0.01, overlap_thresh=0.2
+    )
+
+    # What camera point cloud indices are remaining?
+    remaining_pc_names_pick_obj = [
+        pc_name
+        for i, pc_name in enumerate(cam_point_clouds_pick_obj.keys())
+        if i in remaining_pc_indices_pick
+    ]
+    logger.info(
+        f"{len(remaining_pc_indices_pick)} Point Clouds remaining after Reconciliation."
+    )
+    logger.debug(f"Remaining Point Clouds: {remaining_pc_names_pick_obj}")
+
+    merged_pcd = Concatenate(target_object_pcs)
+
+    # Further outlier pruning
+    down_sampled_pcd = merged_pcd.VoxelizedDownSample(voxel_size=voxel_size)
+    down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
+        down_sampled_pcd, radius=aggressive_filter_thresh, min_neighbors=2
+    )
+
+    return down_sampled_pcd
+
+
+# Downsample and trim point clouds
+def get_place_loc_point_cloud(
+    cam_point_clouds_place: dict[str, PointCloud],
+    voxel_size=0.005,
+    aggressive_filter_thresh=0.005,
+):
+    downsampled_place_pcs = [
+        pc.VoxelizedDownSample(voxel_size=voxel_size)
+        for pc in cam_point_clouds_place.values()
+    ]
+    trimmed_place_pcs = [
+        prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
+        for pc in downsampled_place_pcs
+    ]
+
+    # Reconcile point clouds
+    place_location_pcs, remaining_place_pc_indices = reconcile_point_clouds(
+        trimmed_place_pcs, radius=0.01, overlap_thresh=0.2
+    )
+
+    # What camera point cloud indices are remaining?
+    remaining_pc_names_place = [
+        pc_name
+        for i, pc_name in enumerate(cam_point_clouds_place.keys())
+        if i in remaining_place_pc_indices
+    ]
+    logger.debug(f"Remaining Point Clouds: {remaining_pc_names_place}")
+    logger.info(
+        f"{len(remaining_pc_names_place)} Point Clouds remaining after Reconciliation."
+    )
+
+    merged_pcd_place = Concatenate(place_location_pcs)
+
+    # Further outlier pruning
+    # TODO: merged_pcd_place on its own does better actually (for "white box bin.").
+    # Maybe reduce processing?
+    down_sampled_pcd_place = merged_pcd_place.VoxelizedDownSample(voxel_size=voxel_size)
+    down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
+        down_sampled_pcd_place, radius=aggressive_filter_thresh, min_neighbors=2
+    )
+
+    return down_sampled_pcd_place
+
+
 def get_bbox_from_drake_pc(pc: PointCloud):
     trimesh_place_pc = convert_drake_pc_to_trimesh_pc(pc)
     place_loc_bounding_box: trimesh.primitives.Box = trimesh_place_pc.bounding_box
@@ -367,6 +458,7 @@ def get_place_goal_pos(place_loc_bounding_box: trimesh.Trimesh, z_offset: float)
 
 ######### Constants
 DEBUG = True
+Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 DEBUG_SAVE_DIR = Path("./media/debug")
 LOG_SAVE_FILE = "main_log.log"
 GRIPPER_OPEN: float = 0.107
@@ -507,56 +599,17 @@ cam_point_clouds_pick_obj: dict[str, PointCloud] = (
 )
 logger.debug("Target Object Camera Point Clouds: %s", cam_point_clouds_pick_obj)
 
-# %% [markdown]
-# # Combining Point Clouds and Sampling Grasps
 
-# %%
-# Consolidate point clouds, crop, and downsample
-# Initial outlier pruning
-downsampled_pcs = {
-    cam: v.VoxelizedDownSample(voxel_size=0.005)
-    for cam, v in cam_point_clouds_pick_obj.items()
-}
-trimmed_pcs = [
-    prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
-    for pc in downsampled_pcs.values()
-]
-# Reconcile point clouds
-target_object_pcs, remaining_pc_indices_pick = reconcile_point_clouds(
-    trimmed_pcs, radius=0.01, overlap_thresh=0.2
-)
-
-# What camera point cloud indices are remaining?
-remaining_pc_names_pick_obj = [
-    pc_name
-    for i, pc_name in enumerate(cam_point_clouds_pick_obj.keys())
-    if i in remaining_pc_indices_pick
-]
-logger.info(
-    f"{len(remaining_pc_indices_pick)} Point Clouds remaining after Reconciliation."
-)
-logger.debug(f"Remaining Point Clouds: {remaining_pc_names_pick_obj}")
-
-merged_pcd = Concatenate(target_object_pcs)
-
-# Further outlier pruning
-down_sampled_pcd = merged_pcd.VoxelizedDownSample(voxel_size=0.005)
-
-aggressive_filter_thresh = 0.004  # can be 0.005 but you have a some more outliers
-down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
-    down_sampled_pcd, radius=aggressive_filter_thresh, min_neighbors=2
-)
-model_point_cloud = down_sampled_pcd
+model_point_cloud = get_pick_obj_point_cloud(cam_point_clouds_pick_obj)
 visualize_pick_point_clouds(meshcat, cam_point_clouds_pick_obj, model_point_cloud)
 
 # %% [markdown]
 # ## Trimesh Sampling of Points to find Antipodal Grasps
 
-# %%
-trimesh_model_pc = convert_drake_pc_to_trimesh_pc(model_point_cloud)
-model_convex_hull: trimesh.Trimesh = trimesh_model_pc.convex_hull
-obj_save_path = save_convex_hull(model_convex_hull)
-display_convex_hull_meshcat(meshcat, model_convex_hull, obj_save_path)
+model_convex_hull: trimesh.Trimesh = convert_drake_pc_to_trimesh_pc(
+    model_point_cloud
+).convex_hull
+display_convex_hull_meshcat(meshcat, model_convex_hull)
 
 # ### Create Welded Scene
 (
@@ -568,18 +621,16 @@ display_convex_hull_meshcat(meshcat, model_convex_hull, obj_save_path)
     plant_welded,
     plant_context_welded,
 ) = create_welded_scene(meshcat, main_scene_info)
-
-q_initial = np.array(get_iiwa_q_nominal())
-X_WO = (
+X_WObject = (
     RigidTransform()
 )  # Use the identity transform since the object is already in world space
 
 logger.info("Sampling Grasps")
 X_WGsampled, _, q_grasp, q_prepick = sample_grasp(
     model_convex_hull,
-    X_WO,
+    X_WObject,
     plant_welded,
-    q_initial,
+    Q_INITIAL,
     plant_context_welded,
     GRASP_SAMPLES,
     seed=10,
@@ -588,14 +639,9 @@ X_WGsampled, _, q_grasp, q_prepick = sample_grasp(
 
 display_grasp_candidate(meshcat, X_WGsampled, q_grasp, main_scene_info)
 
-# %% [markdown]
-# # Run Perception Model to find Place location
-
+# Run Perception Model to find Place location
 # Reset robot configuration
 reset_plant_to_q_nominal(main_scene_info)
-
-# %% [markdown]
-# ## Run Perception Model
 
 logger.info("Running Perception Model to find Place location (%s)", place_text_prompt)
 
@@ -612,52 +658,18 @@ plot_grounded_sam_results(
     DEBUG_SAVE_DIR / "grounded_sam_result_plot_place_loc.png",
 )
 
-# %%
 cam_point_clouds_place: dict[str, PointCloud] = (
     convert_grounded_SAM_output_to_masked_pcs(
         cameras, place_loc_grounded_sam_results, station, context
     )
 )
 
-# %%
 logger.debug("Place Location Point Clouds:", cam_point_clouds_place)
-# %%
-# Downsample and trim point clouds
-downsampled_place_pcs = [
-    pc.VoxelizedDownSample(voxel_size=0.005) for pc in cam_point_clouds_place.values()
-]
-trimmed_place_pcs = [
-    prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
-    for pc in downsampled_place_pcs
-]
 
-# Reconcile point clouds
-place_location_pcs, remaining_place_pc_indices = reconcile_point_clouds(
-    trimmed_place_pcs, radius=0.01, overlap_thresh=0.2
-)
+place_loc_pc = get_place_loc_point_cloud(cam_point_clouds_place)
+visualize_place_point_clouds(meshcat, cam_point_clouds_place, place_loc_pc)
 
-# What camera point cloud indices are remaining?
-remaining_pc_names_place = [
-    pc_name
-    for i, pc_name in enumerate(cam_point_clouds_place.keys())
-    if i in remaining_place_pc_indices
-]
-logger.debug(f"Remaining Point Clouds: {remaining_pc_names_place}")
-logger.info(
-    f"{len(remaining_pc_names_place)} Point Clouds remaining after Reconciliation."
-)
-
-merged_pcd_place = Concatenate(place_location_pcs)
-
-# Further outlier pruning
-down_sampled_pcd_place = merged_pcd_place.VoxelizedDownSample(voxel_size=0.005)
-down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
-    down_sampled_pcd_place, radius=0.005, min_neighbors=2
-)
-
-visualize_place_point_clouds(meshcat, cam_point_clouds_place, down_sampled_pcd_place)
-
-place_loc_bounding_box = get_bbox_from_drake_pc(merged_pcd_place)
+place_loc_bounding_box = get_bbox_from_drake_pc(place_loc_pc)
 full_goal_pos_place = get_place_goal_pos(place_loc_bounding_box, PLACE_Z_OFFSET)
 
 visualize_place_location(meshcat, full_goal_pos_place)
@@ -690,10 +702,10 @@ pick_scene_collision_checker = get_pick_collision_checker(plant, plant_context)
 # %%
 logger.info("Running Home Region IRIS")
 home_common_options = create_default_common_iris_options_template(
-    q_initial, iter_limit=10, epsilon=0.02
+    Q_INITIAL, iter_limit=10, epsilon=0.02
 )
 home_region = create_iris_np2_region(
-    q_initial, pick_scene_collision_checker, home_common_options
+    Q_INITIAL, pick_scene_collision_checker, home_common_options
 )
 home_region.MaximumVolumeInscribedEllipsoid().CalcVolume()
 
@@ -709,12 +721,7 @@ if running_as_notebook:
         running_as_notebook=running_as_notebook,
     )
 
-# %% [markdown]
-# ### Grasp Region
-
-# %% [markdown]
-# #### Iris-Np 2
-
+# Grasp Region
 # %%
 # NOTE: When in doubt, increase precision by lowering epsilon and increasing cspace_margin to get more breathing room
 # Delta is also pretty good.
@@ -813,7 +820,7 @@ q_pick_traj = gcs_trajopt_from_start_to_goal(
     pick_iris_regions["home_region"],
     pick_iris_regions["start_region"],
     pick_iris_regions["grasp_region"],
-    q_initial,
+    Q_INITIAL,
     q_grasp,
     debug=True,
     debug_station_and_root_context=(station_welded, context_welded),
@@ -936,12 +943,12 @@ if running_as_notebook:
 
 logger.info("Running Start Region IRIS")
 place_start_iris_options = create_default_common_iris_options_template(
-    containment_point=q_initial, epsilon=0.05
+    containment_point=Q_INITIAL, epsilon=0.05
 )
 
 # Use our actual home region (centered at q_nominal) from our pick_plant to generate our place_home_region
 place_start_region = create_iris_zo_region(
-    q_initial,
+    Q_INITIAL,
     place_scene_collision_checker,
     place_start_iris_options,
     bounding_region=pick_iris_regions["home_region"],
@@ -1076,7 +1083,7 @@ all_end_keyframes = [
     (pause_after_action, q_goal, GRIPPER_CLOSE),
     (pause_after_action, q_goal, GRIPPER_OPEN),
     (pause_after_action, q_goal, GRIPPER_OPEN),
-    (reset_time, q_initial, GRIPPER_OPEN),
+    (reset_time, Q_INITIAL, GRIPPER_OPEN),
 ]
 
 all_end_keyframes = integrate_keyframes(all_end_keyframes)
