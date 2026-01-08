@@ -14,6 +14,11 @@ from pydrake.all import (
     SaveIrisRegionsYamlFile,
     CompositeTrajectory,
     Meshcat,
+    RobotDiagram,
+    Diagram,
+    Context,
+    MultibodyPlant,
+    DiagramBuilder,
 )
 
 from manipulation.meshcat_utils import AddMeshcatTriad
@@ -69,13 +74,62 @@ import os
 from pathlib import Path
 import numpy as np
 
-from typing import Tuple, Callable
+from typing import Tuple, Callable, NamedTuple
 
 # Structure: (pick command, place command)
 PickPlaceCommandType = Tuple[str, str]
 
 
+class SceneInfo(NamedTuple):
+    """
+    Contains all the information and necessary context needed when a scene is created.
+    """
+
+    builder: DiagramBuilder
+    diagram: Diagram
+    context: Context
+    station: RobotDiagram
+    station_context: Context
+    plant: MultibodyPlant
+    plant_context: Context
+
+
+def create_main_scene(meshcat: Meshcat) -> SceneInfo:
+    """
+    This is our main source of truth throughout our command execution.
+    Also force publishes our context to meshcat.
+    """
+    logger.info("Creating Standard Living Room Scene")
+
+    builder, station = create_living_room_scene(meshcat, add_point_clouds=True)
+    diagram = builder.Build()
+
+    logger.debug("Publishing Living Room Scene to Meshcat")
+    context = diagram.CreateDefaultContext()
+    diagram.ForcedPublish(context)
+
+    station_context = diagram.GetSubsystemContext(station, context)
+
+    plant = station.plant()
+    plant_context = plant.GetMyContextFromRoot(context)
+    return SceneInfo(
+        builder, diagram, context, station, station_context, plant, plant_context
+    )
+
+
+def reset_plant_to_q_nominal(scene: SceneInfo):
+    """
+    Reset robot configuration and force publish the result to meshcat.
+    """
+    q_nominal = get_iiwa_q_nominal()
+    SetStationConfiguration(q_nominal, 0, scene.plant_context, scene.plant)
+    scene.diagram.ForcedPublish(scene.context)
+    logger.debug(f"Reset Robot Config to {q_nominal}")
+
+
 def setup_grounded_sam():
+    logger.info("Initializing Perception Model")
+
     sam2_checkpoint = "./Grounded_SAM_2/checkpoints/sam2.1_hiera_tiny.pt"
     sam2_model_cfg = "configs/sam2.1/sam2.1_hiera_t.yaml"
     # Switched to "base" from "tiny" model, seems to work slightly better.
@@ -315,22 +369,12 @@ if not os.path.exists("./media"):
     logger.debug("Creating Media Directory")
     os.mkdir("./media")
 
+
 # ### Creating Living Room and Publishing Context
-logger.info("Creating Standard Living Room Scene")
+main_scene_info = create_main_scene(meshcat)
+_, diagram, context, station, station_context, plant, plant_context = main_scene_info
 
-builder, station = create_living_room_scene(meshcat, add_point_clouds=True)
-diagram = builder.Build()
-
-logger.debug("Publishing Living Room Scene to Meshcat")
-context = diagram.CreateDefaultContext()
-diagram.ForcedPublish(context)
-
-plant = station.plant()
-plant_context = plant.GetMyContextFromRoot(context)
-
-logger.info("Initializing Perception Model")
-
-# Set up model
+# Set up Perception Model
 grounded_sam_context = setup_grounded_sam()
 
 target_obj_text_prompt, place_text_prompt = pick_place_commands[0]
@@ -343,7 +387,6 @@ logger.info(
 logger.info("Rendering Scene Images")
 
 cameras = ["camera0", "camera1", "camera2", "camera3"]
-station_context = diagram.GetSubsystemContext(station, context)
 camera_images = get_all_camera_images(
     station,
     station_context,
@@ -352,11 +395,8 @@ camera_images = get_all_camera_images(
     DEBUG_SAVE_DIR / "camera_rgb_image_plot.png",
 )
 
-# Reset robot configuration
-q_nominal = get_iiwa_q_nominal()
-SetStationConfiguration(q_nominal, 0, plant_context, plant)
-diagram.ForcedPublish(context)
-logger.debug(f"Reset Robot Config to {q_nominal}")
+
+reset_plant_to_q_nominal(main_scene_info)
 
 # Evaluate Perception Model on Images
 logger.info(
@@ -510,15 +550,8 @@ logger.info("Displaying Grasp Candidate in Meshcat.")
 # %% [markdown]
 # # Run Perception Model to find Place location
 
-# %% [markdown]
-# ## Reset Robot Configuration (avoiding images looking different)
-
-# %%
 # Reset robot configuration
-q_nominal = get_iiwa_q_nominal()
-
-SetStationConfiguration(q_nominal, 0, plant_context, plant)
-diagram.ForcedPublish(context)
+reset_plant_to_q_nominal(main_scene_info)
 
 # %% [markdown]
 # ## Run Perception Model
