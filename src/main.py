@@ -67,8 +67,6 @@ Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 
 pick_place_commands = validate_commands(command_data["commands"])
 
-#########
-
 ##### SETUP ######
 if config.verbose:
     os.makedirs(config._path_verbose_output_save_dir, exist_ok=True)

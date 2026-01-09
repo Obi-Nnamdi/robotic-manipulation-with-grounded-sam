@@ -1,4 +1,6 @@
 constants:
+  # NOTE: When making your own config files, not every value has to be specified. Default values (listed here) get filled in automatically.
+  
   verbose: False  # Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
   verbose_output_save_dir: "./media/output" # Defined from /src working directory
   log_save_file: "main_log.log"
