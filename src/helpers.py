@@ -603,3 +603,16 @@ def get_all_camera_images(
 def save_meshcat_html(meshcat: Meshcat, save_loc: os.PathLike):
     with open(save_loc, "w") as f:
         f.write(meshcat.StaticHtml())
+
+
+def suspend_meshcat(meshcat: Meshcat, button_name="Quit"):
+    """
+    Pause execution of program to wait for user input on meshcat.
+    """
+    print(f"Press the '{button_name}' button in Meshcat to continue.")
+    meshcat.AddButton(button_name, "Escape")
+
+    while meshcat.GetButtonClicks(button_name) < 1:
+        pass
+
+    meshcat.DeleteButton(button_name)
