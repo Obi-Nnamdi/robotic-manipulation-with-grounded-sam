@@ -257,7 +257,6 @@ def execute_and_simulate_command(
     main_scene: SceneInfo,
     *,
     iiwa_q_initial: np.ndarray,
-    verbose_save_dir: Path,
     use_iris_cache: bool,
     meshcat: Meshcat,
     config: ConstantsConfigInfo,
@@ -278,7 +277,7 @@ def execute_and_simulate_command(
         main_scene.station_context,
         cameras,
         config.verbose,
-        verbose_save_dir / "camera_rgb_image_plot.png",
+        config._path_verbose_output_save_dir / "camera_rgb_image_plot.png",
     )
 
     reset_plant_to_q_nominal(main_scene)
@@ -298,7 +297,8 @@ def execute_and_simulate_command(
             cameras,
             camera_images,
             pick_obj_grounded_sam_results,
-            verbose_save_dir / "grounded_sam_result_plot_pick_obj.png",
+            config._path_verbose_output_save_dir
+            / "grounded_sam_result_plot_pick_obj.png",
         )
 
     # Masking out Point Clouds
@@ -361,7 +361,8 @@ def execute_and_simulate_command(
             cameras,
             camera_images,
             place_loc_grounded_sam_results,
-            verbose_save_dir / "grounded_sam_result_plot_place_loc.png",
+            config._path_verbose_output_save_dir
+            / "grounded_sam_result_plot_place_loc.png",
         )
 
     cam_point_clouds_place: dict[str, PointCloud] = (
@@ -393,7 +394,9 @@ def execute_and_simulate_command(
         )
         main_scene.diagram.ForcedPublish(main_scene.context)
 
-        html_save_dir = verbose_save_dir / "perception_results_meshcat.html"
+        html_save_dir = (
+            config._path_verbose_output_save_dir / "perception_results_meshcat.html"
+        )
         save_meshcat_html(meshcat, html_save_dir)
         logger.info(
             "Saved Meshcat Results from Perception Pipeline at '%s'",
@@ -562,7 +565,7 @@ def execute_and_simulate_command(
     if config.verbose:
         logger.info("Saving full simulation of this command's execution:")
         full_sim_html_save_path = (
-            verbose_save_dir / "full_pick_to_place_sim_meshcat.html"
+            config._path_verbose_output_save_dir / "full_pick_to_place_sim_meshcat.html"
         )
 
         save_meshcat_html(meshcat, full_sim_html_save_path)

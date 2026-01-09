@@ -48,6 +48,7 @@ import time
 from pathlib import Path
 import numpy as np
 import yaml
+import dataclasses
 
 
 ######### Loading Config and Commands
@@ -119,12 +120,19 @@ all_q_trajs = []
 all_wsg_trajs = []
 
 for i, command in enumerate(pick_place_commands):
-    debug_folder = (
+    # Define subconfig for the command with the proper sub-folder to save things to.
+    output_folder = (
         config._path_verbose_output_save_dir
         / f"command_{i}_{get_file_safe_command_string(command)}"
     )
-    if config.verbose:
-        os.makedirs(debug_folder, exist_ok=True)
+    command_subconfig = dataclasses.replace(
+        config, verbose_output_save_dir=str(output_folder)
+    )
+    if command_subconfig.verbose:
+        os.makedirs(command_subconfig._path_verbose_output_save_dir, exist_ok=True)
+        logger.info(
+            f"Output Subfolder: {command_subconfig._path_verbose_output_save_dir.absolute()}"
+        )
 
     use_iris_cache = i != 0 or config.use_iris_cache_on_first_iter
     command_q_traj, command_wsg_traj, current_sim_positions, current_sim_velocities = (
@@ -133,10 +141,9 @@ for i, command in enumerate(pick_place_commands):
             grounded_sam_context,
             main_scene,
             iiwa_q_initial=Q_INITIAL,
-            verbose_save_dir=debug_folder,
             use_iris_cache=use_iris_cache,
             meshcat=meshcat,
-            config=config,
+            config=command_subconfig,
         )
     )
 

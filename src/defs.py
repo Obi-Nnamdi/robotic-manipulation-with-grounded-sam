@@ -32,7 +32,7 @@ class SceneInfo(NamedTuple):
 PickPlaceCommandType = Tuple[str, str]
 
 
-@dataclass
+@dataclass(frozen=True)
 class ConstantsConfigInfo:
     """
     Information for Configuring our Main Pick-Place Script.
