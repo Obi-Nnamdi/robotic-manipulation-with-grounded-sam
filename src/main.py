@@ -57,7 +57,6 @@ with open(args.config_file) as f:
 
 with open(args.command_file) as f:
     command_data = yaml.safe_load(f)
-    print(command_data["commands"])
 
 
 # Direct dictionary restructuring, relies on yaml and dataclass fields matching exactly.
@@ -134,17 +133,8 @@ for i, command in enumerate(pick_place_commands):
             grounded_sam_context,
             main_scene,
             iiwa_q_initial=Q_INITIAL,
-            verbose=config.verbose,
             verbose_save_dir=debug_folder,
-            gripper_open_val=config.gripper_open,
-            gripper_close_val=config.gripper_close,
-            place_z_offset=config.place_z_offset,
-            grasp_samples=config.grasp_samples,
-            grasp_iris_region_epsilon=config.grasp_iris_region_epsilon,
-            pick_iris_regions_save_path=config._path_pick_iris_regions_save_path,
-            use_iris_cache=config.use_iris_cache_on_first_iter,
-            pick_velocity_limit_factor=config.pick_velocity_limit_factor,
-            place_velocity_limit_factor=config.place_velocity_limit_factor,
+            use_iris_cache=use_iris_cache,
             meshcat=meshcat,
             config=config,
         )

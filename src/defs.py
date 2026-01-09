@@ -87,6 +87,13 @@ class ConstantsConfigInfo:
     place_iris_start_region_epsilon: float = field(default=0.05)
     place_iris_goal_region_epsilon: float = field(default=0.05)
 
+    # TODO: Set Scenario file? (would have to change how I parse pretty wildly since I have hacks around it) - maybe set a global variable in the defs file? Idk.
+    # E.g. use a singleton or something like this? https://www.index.dev/blog/how-to-set-global-variables-python
+    # TODO: Set cameras we're using?
+    # TODO: GroundedSAM models?
+    # TODO: q_initial?
+    # TODO: Seed Property?
+
     @property
     def _path_verbose_output_save_dir(self) -> Path:
         return Path(self.verbose_output_save_dir)

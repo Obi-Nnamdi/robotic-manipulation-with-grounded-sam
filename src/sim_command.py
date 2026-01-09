@@ -250,17 +250,8 @@ def execute_and_simulate_command(
     main_scene: SceneInfo,
     *,
     iiwa_q_initial: np.ndarray,
-    verbose: bool,
     verbose_save_dir: Path,
-    gripper_open_val: float,
-    gripper_close_val: float,
-    place_z_offset: float,
-    grasp_samples: int,
-    grasp_iris_region_epsilon: float,
-    pick_iris_regions_save_path: Path,
     use_iris_cache: bool,
-    pick_velocity_limit_factor: float,
-    place_velocity_limit_factor: float,
     meshcat: Meshcat,
     config: ConstantsConfigInfo,
 ):
@@ -279,7 +270,7 @@ def execute_and_simulate_command(
         main_scene.station,
         main_scene.station_context,
         cameras,
-        verbose,
+        config.verbose,
         verbose_save_dir / "camera_rgb_image_plot.png",
     )
 
@@ -295,7 +286,7 @@ def execute_and_simulate_command(
         images=camera_images,
         text_prompt=target_obj_text_prompt,
     )
-    if verbose:
+    if config.verbose:
         plot_grounded_sam_results(
             cameras,
             camera_images,
@@ -338,7 +329,7 @@ def execute_and_simulate_command(
         welded_scene.plant,
         iiwa_q_initial,
         welded_scene.plant_context,
-        grasp_samples,
+        config.grasp_samples,
         seed=10,
         plot_output=False,
     )
@@ -358,7 +349,7 @@ def execute_and_simulate_command(
         images=camera_images,
         text_prompt=place_text_prompt,
     )
-    if verbose:
+    if config.verbose:
         plot_grounded_sam_results(
             cameras,
             camera_images,
@@ -381,15 +372,17 @@ def execute_and_simulate_command(
     visualize_place_point_clouds(meshcat, cam_point_clouds_place, place_loc_pc)
 
     place_loc_bounding_box = get_bbox_from_drake_pc(place_loc_pc)
-    full_goal_pos_place = get_place_goal_pos(place_loc_bounding_box, place_z_offset)
+    full_goal_pos_place = get_place_goal_pos(
+        place_loc_bounding_box, config.place_z_offset
+    )
 
     visualize_place_location(meshcat, full_goal_pos_place)
     visualize_place_bbox(meshcat, place_loc_bounding_box)
 
-    if verbose:
+    if config.verbose:
         # Quickly save meshcat output with iiwa in grasp configuration
         SetStationConfiguration(
-            q_grasp, gripper_open_val, main_scene.plant_context, main_scene.plant
+            q_grasp, config.gripper_open, main_scene.plant_context, main_scene.plant
         )
         main_scene.diagram.ForcedPublish(main_scene.context)
 
@@ -421,19 +414,25 @@ def execute_and_simulate_command(
         pick_scene_collision_checker,
         meshcat,
         generate_home_region=(not using_home_cache),
-        grasp_region_epsilon=grasp_iris_region_epsilon,
+        grasp_region_epsilon=config.grasp_iris_region_epsilon,
     )
 
     if using_home_cache:
         logger.info("Loading Home IRIS Region from Cache")
-        logger.debug(f"Cache Location: {pick_iris_regions_save_path.absolute()}")
-        pick_iris_regions_cache = LoadIrisRegionsYamlFile(pick_iris_regions_save_path)
+        logger.debug(
+            f"Cache Location: {config._path_pick_iris_regions_save_path.absolute()}"
+        )
+        pick_iris_regions_cache = LoadIrisRegionsYamlFile(
+            config._path_pick_iris_regions_save_path
+        )
         # Reuse the home region from our cache.
         pick_iris_regions["home_region"] = pick_iris_regions_cache["home_region"]
 
     # Save Cache
-    SaveIrisRegionsYamlFile(pick_iris_regions_save_path, pick_iris_regions)
-    logger.debug(f"Saved Cache to Location: {pick_iris_regions_save_path.absolute}")
+    SaveIrisRegionsYamlFile(config._path_pick_iris_regions_save_path, pick_iris_regions)
+    logger.debug(
+        f"Saved Cache to Location: {config._path_pick_iris_regions_save_path.absolute}"
+    )
 
     q_pick_traj = gcs_trajopt_from_start_to_goal(
         welded_scene.plant,
@@ -444,9 +443,9 @@ def execute_and_simulate_command(
         q_grasp,
         debug=True,
         debug_station_and_root_context=(welded_scene.station, welded_scene.context),
-        velocity_limit_factor=pick_velocity_limit_factor,
+        velocity_limit_factor=config.pick_velocity_limit_factor,
     )
-    wsg_pick_traj = create_wsg_companion_traj(q_pick_traj, gripper_open_val)
+    wsg_pick_traj = create_wsg_companion_traj(q_pick_traj, config.gripper_open)
 
     # TODO: Use planned prepick trajectory? Doesn't seem useful since it's so basic it can be done naively but idk
     # q_pick_to_prepick_traj = gcs_trajopt_from_start_to_goal(plant_welded, iris_regions["grasp_region"], iris_regions["home_region"], iris_regions["prepick_region"],
@@ -526,9 +525,9 @@ def execute_and_simulate_command(
             convex_hull_welded_gripper_scene.station,
             convex_hull_welded_gripper_scene.context,
         ),
-        velocity_limit_factor=place_velocity_limit_factor,
+        velocity_limit_factor=config.place_velocity_limit_factor,
     )
-    wsg_place_traj = create_wsg_companion_traj(q_place_traj, gripper_close_val)
+    wsg_place_traj = create_wsg_companion_traj(q_place_traj, config.gripper_close)
 
     # # Putting Everything together and Final Sim
 
@@ -541,8 +540,8 @@ def execute_and_simulate_command(
         wsg_pick_traj,
         q_place_traj,
         wsg_place_traj,
-        gripper_open_val,
-        gripper_close_val,
+        config.gripper_open,
+        config.gripper_close,
     )
 
     # Final Simulation
@@ -553,7 +552,7 @@ def execute_and_simulate_command(
     )
     logger.info("Simulation completed successfully!")
 
-    if verbose:
+    if config.verbose:
         logger.info("Saving full simulation of this command's execution:")
         full_sim_html_save_path = (
             verbose_save_dir / "full_pick_to_place_sim_meshcat.html"
