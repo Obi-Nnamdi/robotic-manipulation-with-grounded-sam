@@ -39,6 +39,9 @@ import numpy as np
 import trimesh
 import os
 
+from typing import TypeVar
+
+
 # Implement logging
 import logging
 
@@ -640,3 +643,15 @@ def get_file_safe_command_string(command: PickPlaceCommandType):
     place_string = str(command[1]).strip().strip(".").replace(" ", "_")
 
     return f"pick_{pick_string}_place_{place_string}"
+
+T = TypeVar("T")
+
+
+def get_dict_value(config: dict, key: str, default: T) -> T:
+    """
+    Runtime type checking for dictionary retrieval with a default value.
+    """
+    val = config.get(key, default)
+    assert isinstance(val, type(default))
+
+    return val

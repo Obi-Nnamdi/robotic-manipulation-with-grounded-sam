@@ -1,7 +1,17 @@
 from pydrake.all import Context, Diagram, DiagramBuilder, MultibodyPlant, RobotDiagram
 
 
+import typing
+import types
 from typing import NamedTuple, Tuple
+
+from dataclasses import dataclass, field
+
+from pathlib import Path
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class SceneInfo(NamedTuple):
@@ -20,3 +30,86 @@ class SceneInfo(NamedTuple):
 
 # Structure: (pick command, place command)
 PickPlaceCommandType = Tuple[str, str]
+
+
+@dataclass
+class ConstantsConfigInfo:
+    """
+    Information for Configuring our Main Pick-Place Script.
+
+    Attributes:
+        verbose: Enable more detailed output written to a folder on disk specified by `verbose_output_save_dir`.
+          Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
+        verbose_output_save_dir: When using a relative path, defined from /src working directory.
+        log_save_file: Name of log file generated in `verbose_output_save_dir` when `verbose` is `True`.
+        pause_script_between_commands: If True, the script freezes in between commands and you click a meshcat button to resume.
+        flush_meshcat_between_commands: Allow meshcat to "catch up" between commands (good when watching script progress on a browser)
+        gripper_open: Open joint value for gripper.
+        gripper_close: Closed joint value for gripper.
+        place_z_offset: How far (in meters) we put our gripper above the identified place location's bounding box.
+        grasp_samples: Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
+        grasp_iris_region_epsilon: Value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
+        pick_iris_regions_save_path: Determines where we save our IRIS region cache when doing initial -> pick planning.
+        use_iris_cache_on_first_iter: Uses the IRIS cache from other runs to speed up the first command of this one.
+        pick_velocity_limit_factor: What proportion of the robot's total speed we're allowed to go when picking up our object.
+        place_velocity_limit_factor: What proportion of the robot's total speed we're allowed to go when placing our object.
+    """
+
+    verbose: bool = field(default=False)
+
+    verbose_output_save_dir: str = field(default="./media/output")
+
+    log_save_file: str = field(default="main_log.log")
+
+    pause_script_between_commands: bool = field(default=False)
+    flush_meshcat_between_commands: bool = field(default=True)
+
+    gripper_open: float | int = field(default=0.107)
+    gripper_close: float | int = field(default=0)
+    place_z_offset: float | int = field(default=0.2)
+
+    grasp_samples: int = field(default=500)
+    grasp_iris_region_epsilon: float = field(default=0.001)
+
+    pick_iris_regions_save_path: str = field(
+        default="./media/iris_regions_to_grasp.yaml"
+    )
+    use_iris_cache_on_first_iter: bool = field(default=False)
+
+    # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
+    pick_velocity_limit_factor: float | int = field(default=0.4)
+    place_velocity_limit_factor: float | int = field(default=0.4)
+
+    @property
+    def _path_verbose_output_save_dir(self) -> Path:
+        return Path(self.verbose_output_save_dir)
+
+    @property
+    def _path_pick_iris_regions_save_path(self) -> Path:
+        return Path(self.pick_iris_regions_save_path)
+
+    def validate(self) -> bool:
+        """
+        Ensures this dataclass has the correct types based on its specification.
+        Supports basic types and unions.
+        """
+        ret = True
+        # Based off https://stackoverflow.com/a/50622643
+        for field_name, field_def in self.__dataclass_fields__.items():
+            actual_type = typing.get_origin(field_def.type) or field_def.type
+            if isinstance(field_def.type, types.UnionType):
+                # case of typing.Union[…] or typing.ClassVar[…]
+                actual_type = field_def.type.__args__
+
+            actual_value = getattr(self, field_name)
+            if actual_value is not None and not isinstance(actual_value, actual_type):
+                logger.error(
+                    f"\t{field_name}: '{type(actual_value)}' instead of '{field_def.type}'"
+                )
+                ret = False
+
+        return ret
+
+    def __post_init__(self):
+        if not self.validate():
+            raise ValueError("Wrong Types.")
