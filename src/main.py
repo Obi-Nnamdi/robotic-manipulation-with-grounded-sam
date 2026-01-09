@@ -16,6 +16,8 @@ import logging
 import sys
 
 from defs import PickPlaceCommandType
+from script_setup import setup_logging
+
 from visualization import (
     display_convex_hull_meshcat,
     display_grasp_candidate,
@@ -71,7 +73,6 @@ import os
 from pathlib import Path
 import numpy as np
 
-from typing import Callable
 
 ######### Constants
 DEBUG = True
@@ -100,44 +101,8 @@ os.makedirs(DEBUG_SAVE_DIR, exist_ok=True)
 current_path = os.environ["PATH"]
 os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
 
-# Logging Setup - Log to both console and a log file.
 logger = logging.getLogger(__name__)
-logging.basicConfig(
-    filename=DEBUG_SAVE_DIR / LOG_SAVE_FILE,
-    format="%(asctime)s [%(name)s: %(levelname)s] %(message)s (Line %(lineno)d)",
-    datefmt="%m/%d/%Y %I:%M:%S %p",
-    encoding="utf-8",
-    filemode="w",
-    level=logging.DEBUG,
-)
-logger.setLevel(logging.DEBUG)
-
-stream_handler = logging.StreamHandler(sys.stdout)
-consoleLogFormatter = logging.Formatter(
-    "[%(name)s:%(lineno)d] [%(levelname)s] %(message)s",
-    datefmt="%I:%M:%S %p",
-)
-stream_handler.setFormatter(consoleLogFormatter)
-stream_handler.setLevel(logging.INFO)  # What level do we want to see?
-logging.getLogger().addHandler(stream_handler)
-
-# Remove noisy log messages from other packages that log directly to the root logger.
-root_log_filter: Callable[[logging.LogRecord], bool] = lambda x: x.name != "root"
-# Remove GLTF warnings when creating new plants in Drake. (Technically also removes other warnings)
-drake_gltf_warning_filter: Callable[[logging.LogRecord], bool] = lambda log: not (
-    log.name == "drake" and log.levelno == logging.WARNING
-)
-stream_handler.addFilter(root_log_filter)
-stream_handler.addFilter(drake_gltf_warning_filter)
-
-# Silence other noisy log sources outright
-logs_to_silence = [
-    "matplotlib",
-    "urllib3",
-]
-for log_name in logs_to_silence:
-    log_instance = logging.getLogger(log_name)
-    log_instance.setLevel(logging.WARNING)
+setup_logging(logger, DEBUG_SAVE_DIR / LOG_SAVE_FILE)
 
 ##############################################################################
 #                                  START SCRIPT                              #
