@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable
 
 
-def setup_logging(logger: logging.Logger, logging_path: Path):
+def setup_logging(logger: logging.Logger, logging_path: Path, write_to_file=True):
     """
     Logging Setup - Log to both console and a log file.
     Also Removes certain noisy logs.
@@ -15,14 +15,17 @@ def setup_logging(logger: logging.Logger, logging_path: Path):
     :param logger: Logger from the main function.
     :type logger: logging.Logger
     """
-    logging.basicConfig(
-        filename=logging_path,
-        format="%(asctime)s [%(name)s: %(levelname)s] %(message)s (Line %(lineno)d)",
-        datefmt="%m/%d/%Y %I:%M:%S %p",
-        encoding="utf-8",
-        filemode="w",
-        level=logging.DEBUG,
-    )
+    if write_to_file:
+        logging.basicConfig(
+            filename=logging_path,
+            format="%(asctime)s [%(name)s: %(levelname)s] %(message)s (Line %(lineno)d)",
+            datefmt="%m/%d/%Y %I:%M:%S %p",
+            encoding="utf-8",
+            filemode="w",
+            level=logging.DEBUG,
+        )
+    else:
+        logging.root.setLevel(logging.DEBUG)
     logger.setLevel(logging.DEBUG)
 
     stream_handler = logging.StreamHandler(sys.stdout)

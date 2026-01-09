@@ -2,13 +2,13 @@
 # TODO: Define Commands, and implement main loop.
 # TODO: Add YAML caching for faster region generation
 
-from pydrake.all import StartMeshcat, Meshcat
+from pydrake.all import StartMeshcat, Meshcat, CompositeTrajectory
 
 
 import logging
 
 from defs import PickPlaceCommandType
-from sim_command import execute_and_simulate_command
+from sim_command import execute_and_simulate_command, sim_trajectories
 from script_setup import setup_logging
 
 from scene_setup import (
@@ -18,17 +18,22 @@ from scene_setup import (
 from helpers import (
     clear_meshcat_anim,
     get_iiwa_q_nominal,
+    save_meshcat_html,
     suspend_meshcat,
+    get_file_safe_command_string,
 )
 
 
 import os
+import time
 from pathlib import Path
 import numpy as np
 
 
 ######### Constants
-DEBUG = True
+DEBUG = False
+PAUSE_SCRIPT_BETWEEN_COMMANDS = False  # If True, the script freezes in between commands and you click a meshcat button to resume.
+FLUSH_MESHCAT_BETWEEN_COMMANDS = True  # Allow meshcat to "catch up" between commands (good when watching script progress on a browser)
 
 Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 DEBUG_SAVE_DIR = Path("./media/debug")
@@ -49,20 +54,22 @@ PLACE_VELOCITY_LIMIT_FACTOR = 0.4  # What proportion of the robot's total speed 
 #########
 
 ##### SETUP ######
-os.makedirs(DEBUG_SAVE_DIR, exist_ok=True)
+if DEBUG:
+    os.makedirs(DEBUG_SAVE_DIR, exist_ok=True)
 
 # For Mac, add our homebrew folder to the PATH (needed for pydot render diagrams)
 current_path = os.environ["PATH"]
 os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
 
 logger = logging.getLogger(__name__)
-setup_logging(logger, DEBUG_SAVE_DIR / LOG_SAVE_FILE)
+setup_logging(logger, DEBUG_SAVE_DIR / LOG_SAVE_FILE, DEBUG)
 
 ##############################################################################
 #                                  START SCRIPT                              #
 ##############################################################################
 
 logger.info("Initializing Script")
+start_time = time.perf_counter()
 
 pick_place_commands: list[PickPlaceCommandType] = [
     ("light blue letter.", "white box bin."),
@@ -91,13 +98,20 @@ if not os.path.exists("./media"):
 # ### Creating Living Room and Publishing Context
 main_scene = create_main_scene(meshcat)
 
+
 # Set up Perception Model
 grounded_sam_context = setup_grounded_sam()
 
+# Keep track of all our trajectories to do a big sim at the end.
+all_q_trajs = []
+all_wsg_trajs = []
 
 for i, command in enumerate(pick_place_commands):
-    debug_folder = DEBUG_SAVE_DIR / f"command_{i}"
-    os.makedirs(debug_folder, exist_ok=True)
+    debug_folder = (
+        DEBUG_SAVE_DIR / f"command_{i}_{get_file_safe_command_string(command)}"
+    )
+    if DEBUG:
+        os.makedirs(debug_folder, exist_ok=True)
     use_iris_cache = i != 0 or USE_IRIS_CACHE_ON_FIRST_ITER
 
     command_q_traj, command_wsg_traj, current_sim_positions, current_sim_velocities = (
@@ -121,8 +135,12 @@ for i, command in enumerate(pick_place_commands):
         )
     )
 
-    # Wait for user input before next command, where they can see what happened.
-    suspend_meshcat(meshcat, "Continue")
+    all_q_trajs.append(command_q_traj)
+    all_wsg_trajs.append(command_wsg_traj)
+
+    if PAUSE_SCRIPT_BETWEEN_COMMANDS:
+        # Wait for user input before next command, where they can see what happened.
+        suspend_meshcat(meshcat, "Continue")
 
     logger.info("Updating Main Plant with Sim State (Position, Velocity)")
     main_scene.plant.SetPositions(main_scene.plant_context, current_sim_positions)
@@ -130,3 +148,20 @@ for i, command in enumerate(pick_place_commands):
     main_scene.diagram.ForcedPublish(main_scene.context)
 
     clear_meshcat_anim(meshcat)
+    if FLUSH_MESHCAT_BETWEEN_COMMANDS:
+        meshcat.Flush()  # wait for meshcat to finish sending data to browser.
+
+logger.info("All Commands Executed, simulating all commands at once from beginning.")
+full_q_traj = CompositeTrajectory.AlignAndConcatenate(all_q_trajs)
+full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(all_wsg_trajs)
+sim_trajectories(full_q_traj, full_wsg_traj, meshcat)
+
+if DEBUG:
+    final_html_save_path = DEBUG_SAVE_DIR / "full_sim.html"
+    save_meshcat_html(meshcat, final_html_save_path)
+
+end_time = time.perf_counter()
+logger.info(
+    f"Finished simulating {len(pick_place_commands)} commands in {end_time - start_time:.2f}s"
+)
+suspend_meshcat(meshcat, "Quit")

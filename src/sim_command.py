@@ -66,6 +66,7 @@ from pydrake.all import (
     TrajectorySource,
 )
 
+import time
 
 from pathlib import Path
 
@@ -262,6 +263,8 @@ def execute_and_simulate_command(
     place_velocity_limit_factor: float,
     meshcat: Meshcat,
 ):
+    start_time = time.perf_counter()
+
     target_obj_text_prompt, place_text_prompt = command
     logger.info(
         f'Executing Command [Pick "{target_obj_text_prompt}", Place on "{place_text_prompt}"]'
@@ -291,13 +294,13 @@ def execute_and_simulate_command(
         images=camera_images,
         text_prompt=target_obj_text_prompt,
     )
-
-    plot_grounded_sam_results(
-        cameras,
-        camera_images,
-        pick_obj_grounded_sam_results,
-        debug_save_dir / "grounded_sam_result_plot_pick_obj.png",
-    )
+    if debug:
+        plot_grounded_sam_results(
+            cameras,
+            camera_images,
+            pick_obj_grounded_sam_results,
+            debug_save_dir / "grounded_sam_result_plot_pick_obj.png",
+        )
 
     # Masking out Point Clouds
 
@@ -354,13 +357,13 @@ def execute_and_simulate_command(
         images=camera_images,
         text_prompt=place_text_prompt,
     )
-
-    plot_grounded_sam_results(
-        cameras,
-        camera_images,
-        place_loc_grounded_sam_results,
-        debug_save_dir / "grounded_sam_result_plot_place_loc.png",
-    )
+    if debug:
+        plot_grounded_sam_results(
+            cameras,
+            camera_images,
+            place_loc_grounded_sam_results,
+            debug_save_dir / "grounded_sam_result_plot_place_loc.png",
+        )
 
     cam_point_clouds_place: dict[str, PointCloud] = (
         convert_grounded_SAM_output_to_masked_pcs(
@@ -573,6 +576,9 @@ def execute_and_simulate_command(
     final_sim_velocities = station_sim.plant().GetVelocities(
         station_sim.plant().GetMyContextFromRoot(sim_context)
     )
+
+    end_time = time.perf_counter()
+    logger.info(f"Command Execution took {(end_time - start_time):.2f}s")
 
     return full_q_traj, full_wsg_traj, final_sim_positions, final_sim_velocities
 

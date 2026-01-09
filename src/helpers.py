@@ -42,6 +42,8 @@ import os
 # Implement logging
 import logging
 
+from defs import PickPlaceCommandType
+
 logger = logging.getLogger(__name__)
 
 def random_RGBA(seed: int | None = None) -> Rgba:
@@ -562,7 +564,7 @@ def get_all_camera_images(
     station_context: Context,
     cameras: list[str],
     debug: bool,
-    debug_save_path: os.PathLike,
+    debug_save_path: Path,
 ) -> list[Image.Image]:
     camera_images = []
 
@@ -589,15 +591,14 @@ def get_all_camera_images(
         )  # Properly format things to prevent them from breaking later
 
         if debug:
-            img_name = f"{Path.cwd()}/media/{cam}_rgb_image.png"
+            img_name = debug_save_path.parent / f"{cam}_rgb_image.png"
             pil_image.save(img_name)
             logger.debug(f"Saved image to {img_name}.")
 
     if debug:
         # Save plot out
-        plot_name = debug_save_path
-        plt.savefig(plot_name)
-        logger.debug(f"Saved plot to {plot_name}.")
+        plt.savefig(debug_save_path)
+        logger.debug(f"Saved plot to {debug_save_path}.")
     return camera_images
 
 
@@ -632,3 +633,10 @@ def clear_meshcat_anim(meshcat: Meshcat) -> None:
     meshcat.DeleteAddedControls()
     empty_animation = MeshcatAnimation()
     meshcat.SetAnimation(empty_animation)
+
+
+def get_file_safe_command_string(command: PickPlaceCommandType):
+    pick_string = str(command[0]).strip().strip(".").replace(" ", "_")
+    place_string = str(command[1]).strip().strip(".").replace(" ", "_")
+
+    return f"pick_{pick_string}_place_{place_string}"
