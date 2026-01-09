@@ -6,26 +6,16 @@ from pydrake.all import (
     StartMeshcat,
     PointCloud,
     RigidTransform,
-    Concatenate,
     LoadIrisRegionsYamlFile,
     SaveIrisRegionsYamlFile,
-    CompositeTrajectory,
     Meshcat,
-    Diagram,
-    Context,
-    MultibodyPlant,
-    SceneGraphCollisionChecker,
-    HPolyhedron,
-    PiecewisePolynomial,
 )
-
-
-from manipulation import running_as_notebook
 
 
 import logging
 import sys
 
+from defs import PickPlaceCommandType
 from visualization import (
     display_convex_hull_meshcat,
     display_grasp_candidate,
@@ -36,7 +26,6 @@ from visualization import (
     visualize_q_goal,
 )
 from scene_setup import (
-    SceneInfo,
     create_main_scene,
     create_welded_scene,
     get_pick_collision_checker,
@@ -50,12 +39,10 @@ from model import (
     plot_grounded_sam_results,
 )
 from helpers import (
-    calc_ellipsoid_volume,
     convert_drake_pc_to_trimesh_pc,
     SetStationConfiguration,
     create_convex_hull_sdf,
     get_all_camera_images,
-    get_gripper_frame_from_plant,
     get_iiwa_q_nominal,
     get_iiwa_model_instance_index,
     save_meshcat_html,
@@ -63,18 +50,20 @@ from helpers import (
 )
 from grasps import sample_grasp, compute_prepick_pose
 from motion_planning import (
-    solve_IK_at_pos_looking_down,
-    AnimateIris,
-    integrate_keyframes,
+    find_q_goal,
+    generate_prepick_to_place_iris_regions,
+    generate_start_to_pick_iris_regions,
     create_wsg_companion_traj,
     gcs_trajopt_from_start_to_goal,
-    build_trajs_from_keyframes,
+    make_full_traj,
     sim_trajectories,
-    create_default_common_iris_options_template,
-    create_iris_np2_region,
-    create_iris_zo_region,
 )
-from reconciliation import prune_outliers_from_pc_with_KDTree, reconcile_point_clouds
+from reconciliation import (
+    get_bbox_from_drake_pc,
+    get_pick_obj_point_cloud,
+    get_place_goal_pos,
+    get_place_loc_point_cloud,
+)
 
 import trimesh
 
@@ -82,425 +71,7 @@ import os
 from pathlib import Path
 import numpy as np
 
-from typing import Tuple, Callable
-
-# Structure: (pick command, place command)
-PickPlaceCommandType = Tuple[str, str]
-
-#### Reconciliation
-
-
-def get_pick_obj_point_cloud(
-    cam_point_clouds_pick_obj: dict[str, PointCloud],
-    voxel_size=0.005,
-    aggressive_filter_thresh=0.004,
-) -> PointCloud:
-    """
-    Consolidate point clouds, reconcile, and downsample to get our final point cloud
-    for our target object.
-    """
-    downsampled_pcs = {
-        cam: v.VoxelizedDownSample(voxel_size=voxel_size)
-        for cam, v in cam_point_clouds_pick_obj.items()
-    }
-    # Initial outlier pruning
-    trimmed_pcs = [
-        prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
-        for pc in downsampled_pcs.values()
-    ]
-    # Reconcile point clouds
-    target_object_pcs, remaining_pc_indices_pick = reconcile_point_clouds(
-        trimmed_pcs, radius=0.01, overlap_thresh=0.2
-    )
-
-    # What camera point cloud indices are remaining?
-    remaining_pc_names_pick_obj = [
-        pc_name
-        for i, pc_name in enumerate(cam_point_clouds_pick_obj.keys())
-        if i in remaining_pc_indices_pick
-    ]
-    logger.info(
-        f"{len(remaining_pc_indices_pick)} Point Clouds remaining after Reconciliation."
-    )
-    logger.debug(f"Remaining Point Clouds: {remaining_pc_names_pick_obj}")
-
-    merged_pcd = Concatenate(target_object_pcs)
-
-    # Further outlier pruning
-    down_sampled_pcd = merged_pcd.VoxelizedDownSample(voxel_size=voxel_size)
-    down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
-        down_sampled_pcd, radius=aggressive_filter_thresh, min_neighbors=2
-    )
-
-    return down_sampled_pcd
-
-
-# Downsample and trim point clouds
-def get_place_loc_point_cloud(
-    cam_point_clouds_place: dict[str, PointCloud],
-    voxel_size=0.005,
-    aggressive_filter_thresh=0.005,
-):
-    downsampled_place_pcs = [
-        pc.VoxelizedDownSample(voxel_size=voxel_size)
-        for pc in cam_point_clouds_place.values()
-    ]
-    trimmed_place_pcs = [
-        prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
-        for pc in downsampled_place_pcs
-    ]
-
-    # Reconcile point clouds
-    place_location_pcs, remaining_place_pc_indices = reconcile_point_clouds(
-        trimmed_place_pcs, radius=0.01, overlap_thresh=0.2
-    )
-
-    # What camera point cloud indices are remaining?
-    remaining_pc_names_place = [
-        pc_name
-        for i, pc_name in enumerate(cam_point_clouds_place.keys())
-        if i in remaining_place_pc_indices
-    ]
-    logger.debug(f"Remaining Point Clouds: {remaining_pc_names_place}")
-    logger.info(
-        f"{len(remaining_pc_names_place)} Point Clouds remaining after Reconciliation."
-    )
-
-    merged_pcd_place = Concatenate(place_location_pcs)
-
-    # Further outlier pruning
-    # TODO: merged_pcd_place on its own does better actually (for "white box bin.").
-    # Maybe reduce processing?
-    down_sampled_pcd_place = merged_pcd_place.VoxelizedDownSample(voxel_size=voxel_size)
-    down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
-        down_sampled_pcd_place, radius=aggressive_filter_thresh, min_neighbors=2
-    )
-
-    return down_sampled_pcd_place
-
-
-def get_bbox_from_drake_pc(pc: PointCloud):
-    trimesh_place_pc = convert_drake_pc_to_trimesh_pc(pc)
-    place_loc_bounding_box: trimesh.primitives.Box = trimesh_place_pc.bounding_box
-    return place_loc_bounding_box
-
-
-def get_place_goal_pos(place_loc_bounding_box: trimesh.Trimesh, z_offset: float):
-    bbox_verts = place_loc_bounding_box.vertices
-    assert isinstance(bbox_verts, np.ndarray)
-    z_verts = bbox_verts[:, 2]
-    xy_verts = bbox_verts[:, 0:2]
-
-    x_goal_pos, y_goal_pos = np.mean(xy_verts, axis=0)
-    z_goal_pos = float(np.max(z_verts))
-
-    x_offset = 0
-    full_goal_pos_place = np.array(
-        [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + z_offset]
-    )
-
-    return full_goal_pos_place
-
-
-def find_q_goal(
-    q_prepick: np.ndarray,
-    goal_pos: np.ndarray,
-    convex_hull_scene: SceneInfo,
-) -> np.ndarray:
-    gripper_frame = get_gripper_frame_from_plant(convex_hull_scene.plant)
-
-    # Gripper y-axis should be pointing (roughly) downwards.
-    q_sol = solve_IK_at_pos_looking_down(
-        convex_hull_scene.plant,
-        convex_hull_scene.plant_context,
-        goal_pos,
-        gripper_frame,
-        q_prepick,
-    )
-
-    assert q_sol is not None
-    return q_sol
-
-
-####### MOTION PLANNING
-def generate_start_to_pick_iris_regions(
-    q_initial: np.ndarray,
-    q_grasp: np.ndarray,
-    q_prepick: np.ndarray,
-    diagram_welded: Diagram,
-    context_welded: Context,
-    plant_welded: MultibodyPlant,
-    pick_scene_collision_checker: SceneGraphCollisionChecker,
-    meshcat: Meshcat,
-    generate_home_region: bool = True,
-    generate_prepick_region: bool = True,
-    generate_grasp_region: bool = True,
-    grasp_region_epsilon=0.001,
-) -> dict[str, HPolyhedron]:
-    iris_regions = {}
-
-    if generate_home_region:
-        logger.info("Running Home Region IRIS")
-        home_common_options = create_default_common_iris_options_template(
-            q_initial, iter_limit=10, epsilon=0.02
-        )
-        iris_regions["home_region"] = create_iris_np2_region(
-            q_initial, pick_scene_collision_checker, home_common_options
-        )
-        logger.info(
-            "Home Region Volume: %s", calc_ellipsoid_volume(iris_regions["home_region"])
-        )
-
-        if running_as_notebook:
-            AnimateIris(
-                diagram_welded,
-                context_welded,
-                plant_welded,
-                iris_regions["home_region"],
-                1.0,
-                meshcat,
-                running_as_notebook=running_as_notebook,
-            )
-
-    if generate_grasp_region:
-        # Grasp Region
-        # NOTE: When in doubt, increase precision by lowering epsilon and increasing cspace_margin to get more breathing room
-        # Delta is also pretty good.
-        logger.info("Running Grasp Region IRIS")
-        pick_grasp_common_options = create_default_common_iris_options_template(
-            containment_point=q_grasp,
-            iter_limit=1,
-            delta=0.01,
-            cspace_margin=0.03,
-            epsilon=grasp_region_epsilon,
-        )
-
-        # Force q_grasp to be in there.
-        pick_grasp_common_options.sample_particles_in_parallel = (
-            True  # Actually helps a lot by being on idk why
-        )
-        pick_grasp_common_options.remove_all_collisions_possible = False
-        pick_grasp_common_options.max_separating_planes_per_iteration
-        pick_grasp_common_options.verbose = False
-
-        # Can play around with increasing/decreasing tau, etc to try and increase runtime
-        pick_grasp_common_options.tau = 0.6
-
-        # TODO: No easy way to specify configuration space obstacles unfortunately,
-        # but seems to not matter right now.
-
-        iris_regions["grasp_region"] = create_iris_np2_region(
-            q_grasp,
-            pick_scene_collision_checker,
-            pick_grasp_common_options,
-            starting_ellipsoid_radius=0.01,
-        )
-        logger.info(
-            "Grasp Region Volume: %s",
-            calc_ellipsoid_volume(iris_regions["grasp_region"]),
-        )
-
-        if running_as_notebook:
-            AnimateIris(
-                diagram_welded,
-                context_welded,
-                plant_welded,
-                iris_regions["grasp_region"],
-                1.0,
-                meshcat,
-                running_as_notebook=running_as_notebook,
-            )
-    # Start Region
-    if generate_prepick_region:
-        logger.info("Running Prepick Region IRIS")
-        start_common_options = create_default_common_iris_options_template(
-            containment_point=q_prepick, cspace_margin=0.02
-        )
-
-        iris_regions["prepick_region"] = create_iris_np2_region(
-            q_prepick, pick_scene_collision_checker, start_common_options
-        )
-        logger.info(
-            "Prepick Region Volume: %s",
-            calc_ellipsoid_volume(iris_regions["prepick_region"]),
-        )
-
-        if running_as_notebook:
-            AnimateIris(
-                diagram_welded,
-                context_welded,
-                plant_welded,
-                iris_regions["prepick_region"],
-                1.0,
-                meshcat,
-                running_as_notebook=running_as_notebook,
-            )
-
-    return iris_regions
-
-
-def generate_prepick_to_place_iris_regions(
-    q_initial: np.ndarray,
-    q_prepick: np.ndarray,
-    q_goal: np.ndarray,
-    pick_iris_regions: dict[str, HPolyhedron],
-    convex_hull_scene: SceneInfo,
-    place_scene_collision_checker: SceneGraphCollisionChecker,
-    meshcat: Meshcat,
-) -> dict[str, HPolyhedron]:
-    # Generate Home Region using IRIS-Zo with a bound from pick_iris_regions.
-    # Really fast, could play with parameters though.
-    logger.info("Running Home Region IRIS")
-    place_home_iris_options = create_default_common_iris_options_template(
-        containment_point=q_prepick
-    )
-
-    # Use our prepick region from our pick_plant to generate our place_home_region
-    place_home_region = create_iris_zo_region(
-        q_prepick,
-        place_scene_collision_checker,
-        place_home_iris_options,
-        bounding_region=pick_iris_regions["prepick_region"],
-    )
-
-    logger.info(
-        f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["prepick_region"])}"
-    )
-    logger.info(f"New Volume: {calc_ellipsoid_volume(place_home_region)}")
-
-    if running_as_notebook:
-        AnimateIris(
-            convex_hull_scene.diagram,
-            convex_hull_scene.context,
-            convex_hull_scene.plant,
-            place_home_region,
-            1.0,
-            meshcat,
-            running_as_notebook=running_as_notebook,
-        )
-
-    # ### Start Region (iiwa initial position)
-    # #### Iris-Zo with prior home region from free plant as a bound.
-
-    logger.info("Running Start Region IRIS")
-    place_start_iris_options = create_default_common_iris_options_template(
-        containment_point=q_initial, epsilon=0.05
-    )
-
-    # Use our actual home region (centered at q_nominal) from our pick_plant to generate our place_home_region
-    place_start_region = create_iris_zo_region(
-        q_initial,
-        place_scene_collision_checker,
-        place_start_iris_options,
-        bounding_region=pick_iris_regions["home_region"],
-    )
-
-    logger.info(
-        f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["home_region"])}",
-    )
-    logger.info(f"New Volume: {calc_ellipsoid_volume(place_start_region)}")
-
-    if running_as_notebook:
-        AnimateIris(
-            convex_hull_scene.diagram,
-            convex_hull_scene.context,
-            convex_hull_scene.plant,
-            place_start_region,
-            1.0,
-            meshcat,
-            running_as_notebook=running_as_notebook,
-        )
-
-    # ### Goal Region
-
-    logger.info("Running Goal Region IRIS")
-
-    # Create IRIS-NP-2 Region
-    # NOTE: Try and get away with as high as an eps as you can honestly
-    place_goal_iris_options = create_default_common_iris_options_template(
-        q_goal, epsilon=0.05
-    )
-    place_goal_region = create_iris_np2_region(
-        q_goal, place_scene_collision_checker, place_goal_iris_options
-    )
-    logger.info(
-        "Goal Region Volume: %s",
-        calc_ellipsoid_volume(place_goal_region),
-    )
-
-    if running_as_notebook:
-        AnimateIris(
-            convex_hull_scene.diagram,
-            convex_hull_scene.context,
-            convex_hull_scene.plant,
-            place_goal_region,
-            1.0,
-            meshcat,
-            running_as_notebook=running_as_notebook,
-        )
-
-    # ## GCS Motion Planning
-
-    place_iris_regions = {
-        "home_region": place_home_region,
-        "start_region": place_start_region,
-        "goal_region": place_goal_region,
-    }
-
-    return place_iris_regions
-
-
-def make_full_traj(
-    q_initial: np.ndarray,
-    q_grasp: np.ndarray,
-    q_prepick: np.ndarray,
-    q_goal: np.ndarray,
-    q_pick_traj: CompositeTrajectory,
-    wsg_pick_traj: PiecewisePolynomial,
-    q_place_traj: CompositeTrajectory,
-    wsg_place_traj: PiecewisePolynomial,
-    gripper_open_val: float,
-    gripper_closed_val: float,
-    pause_before_action: float = 0.5,  # pause BEFORE close/open
-    pause_after_action: float = 0.5,  # pause AFTER  close/open
-    prepick_time: float = 0.5,
-    reset_time: float = 1,  # How much time we give ourselves to reset back to our initial position
-) -> Tuple[CompositeTrajectory, CompositeTrajectory]:
-
-    # Grab object before moving.
-    all_start_keyframes = [
-        (0, q_grasp, gripper_open_val),
-        (pause_before_action, q_grasp, gripper_open_val),
-        (pause_before_action, q_grasp, gripper_closed_val),
-        (prepick_time, q_prepick, gripper_closed_val),
-    ]
-    all_start_keyframes = integrate_keyframes(all_start_keyframes)
-
-    q_start_traj, wsg_start_traj = build_trajs_from_keyframes(all_start_keyframes)
-
-    # Drop object, then manuever back to start position
-    all_end_keyframes = [
-        (0, q_goal, gripper_closed_val),
-        (pause_after_action, q_goal, gripper_closed_val),
-        (pause_after_action, q_goal, gripper_open_val),
-        (pause_after_action, q_goal, gripper_open_val),
-        (reset_time, q_initial, gripper_open_val),
-    ]
-
-    all_end_keyframes = integrate_keyframes(all_end_keyframes)
-
-    q_end_traj, wsg_end_traj = build_trajs_from_keyframes(all_end_keyframes)
-
-    # Use our original pick trajectories + our place trajectories
-    full_q_traj = CompositeTrajectory.AlignAndConcatenate(
-        [q_pick_traj, q_start_traj, q_place_traj, q_end_traj]
-    )
-    full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(
-        [wsg_pick_traj, wsg_start_traj, wsg_place_traj, wsg_end_traj]
-    )
-
-    return full_q_traj, full_wsg_traj
-
+from typing import Callable
 
 ######### Constants
 DEBUG = True
@@ -520,7 +91,6 @@ USE_IRIS_CACHE_ON_FIRST_ITER = True  # Uses the IRIS cache from other runs to sp
 PICK_VELOCITY_LIMIT_FACTOR = 0.4  # What proportion of the robot's total speed we're allowed to go when picking up our object
 # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
 PLACE_VELOCITY_LIMIT_FACTOR = 0.4  # What proportion of the robot's total speed we're allowed to go when placing our object
-
 #########
 
 ##### SETUP ######

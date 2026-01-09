@@ -2,17 +2,13 @@ import numpy as np
 from pathlib import Path
 from pydrake.all import (
     Context,
-    Diagram,
-    DiagramBuilder,
     Meshcat,
     MultibodyPlant,
-    RobotDiagram,
     SceneGraphCollisionChecker,
 )
 
 
-from typing import NamedTuple
-
+from defs import SceneInfo
 from helpers import (
     SetStationConfiguration,
     create_living_room_scene,
@@ -26,20 +22,6 @@ from model import create_grounded_SAM_model, GroundedSAMContext
 from motion_planning import create_collision_checker_from_station
 
 logger = logging.getLogger(__name__)
-
-class SceneInfo(NamedTuple):
-    """
-    Contains all the information and necessary context needed when a scene is created.
-    """
-
-    builder: DiagramBuilder
-    diagram: Diagram
-    context: Context
-    station: RobotDiagram
-    station_context: Context
-    plant: MultibodyPlant
-    plant_context: Context
-
 
 def create_main_scene(meshcat: Meshcat) -> SceneInfo:
     """

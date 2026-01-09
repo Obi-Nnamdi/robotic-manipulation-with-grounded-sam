@@ -1,4 +1,4 @@
-from typing import List, Literal
+from typing import List, Literal, Tuple
 
 import time
 import numpy as np
@@ -58,6 +58,7 @@ from pydrake.all import (
 from manipulation.meshcat_utils import AddMeshcatTriad, PublishPositionTrajectory
 from manipulation import running_as_notebook
 from helpers import (
+    calc_ellipsoid_volume,
     create_living_room_scene,
     get_gripper_frame_from_plant,
     get_iiwa_model_instance_index,
@@ -66,6 +67,8 @@ from helpers import (
 from pydrake.planning import GcsTrajectoryOptimization
 
 import logging
+
+from defs import SceneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +110,7 @@ def solve_IK(
         # Constrain x axis rotation, leaving other axes free to rotate in a plane:
         xaxis_WG = X_WG_target.rotation().matrix()[:, 0]
         ik.AddAngleBetweenVectorsConstraint(
-            ee_frame, [1, 0, 0], plant.world_frame(), xaxis_WG, 0, theta_bound
+            ee_frame, [1, 0, 0], plant.world_frame(), xaxis_WG, 0, theta_bound  # type: ignore
         )
 
         # Add an orientation cost to the other axes
@@ -792,7 +795,7 @@ def integrate_keyframes(
 
 def build_trajs_from_keyframes(
     all_keyframes: list[tuple[float, np.ndarray, float]],
-) -> tuple[Trajectory, Trajectory]:
+) -> tuple[PiecewisePolynomial, PiecewisePolynomial]:
     """
     Build iiwa and wsg trajectories from keyframes of the form (time, iiwa_state, wsg_state)
     """
@@ -804,3 +807,306 @@ def build_trajs_from_keyframes(
     wsg_traj = PiecewisePolynomial.FirstOrderHold(keyframe_times, wsg_samples)
 
     return q_traj, wsg_traj
+
+
+def find_q_goal(
+    q_prepick: np.ndarray,
+    goal_pos: np.ndarray,
+    convex_hull_scene: SceneInfo,
+) -> np.ndarray:
+    """
+    Find the iiwa configuration that's best for the identified goal_pos
+    """
+    gripper_frame = get_gripper_frame_from_plant(convex_hull_scene.plant)
+
+    # Gripper y-axis should be pointing (roughly) downwards.
+    q_sol = solve_IK_at_pos_looking_down(
+        convex_hull_scene.plant,
+        convex_hull_scene.plant_context,
+        goal_pos,
+        gripper_frame,
+        q_prepick,
+    )
+
+    assert q_sol is not None
+    return q_sol
+
+
+####### Motion Planning functions from Main script
+def generate_start_to_pick_iris_regions(
+    q_initial: np.ndarray,
+    q_grasp: np.ndarray,
+    q_prepick: np.ndarray,
+    diagram_welded: Diagram,
+    context_welded: Context,
+    plant_welded: MultibodyPlant,
+    pick_scene_collision_checker: SceneGraphCollisionChecker,
+    meshcat: Meshcat,
+    generate_home_region: bool = True,
+    generate_prepick_region: bool = True,
+    generate_grasp_region: bool = True,
+    grasp_region_epsilon=0.001,
+) -> dict[str, HPolyhedron]:
+    iris_regions = {}
+
+    if generate_home_region:
+        logger.info("Running Home Region IRIS")
+        home_common_options = create_default_common_iris_options_template(
+            q_initial, iter_limit=10, epsilon=0.02
+        )
+        iris_regions["home_region"] = create_iris_np2_region(
+            q_initial, pick_scene_collision_checker, home_common_options
+        )
+        logger.info(
+            "Home Region Volume: %s", calc_ellipsoid_volume(iris_regions["home_region"])
+        )
+
+        if running_as_notebook:
+            AnimateIris(
+                diagram_welded,
+                context_welded,
+                plant_welded,
+                iris_regions["home_region"],
+                1.0,
+                meshcat,
+                running_as_notebook=running_as_notebook,
+            )
+
+    if generate_grasp_region:
+        # Grasp Region
+        # NOTE: When in doubt, increase precision by lowering epsilon and increasing cspace_margin to get more breathing room
+        # Delta is also pretty good.
+        logger.info("Running Grasp Region IRIS")
+        pick_grasp_common_options = create_default_common_iris_options_template(
+            containment_point=q_grasp,
+            iter_limit=1,
+            delta=0.01,
+            cspace_margin=0.03,
+            epsilon=grasp_region_epsilon,
+        )
+
+        # Force q_grasp to be in there.
+        pick_grasp_common_options.sample_particles_in_parallel = (
+            True  # Actually helps a lot by being on idk why
+        )
+        pick_grasp_common_options.remove_all_collisions_possible = False
+        pick_grasp_common_options.max_separating_planes_per_iteration
+        pick_grasp_common_options.verbose = False
+
+        # Can play around with increasing/decreasing tau, etc to try and increase runtime
+        pick_grasp_common_options.tau = 0.6
+
+        # TODO: No easy way to specify configuration space obstacles unfortunately,
+        # but seems to not matter right now.
+
+        iris_regions["grasp_region"] = create_iris_np2_region(
+            q_grasp,
+            pick_scene_collision_checker,
+            pick_grasp_common_options,
+            starting_ellipsoid_radius=0.01,
+        )
+        logger.info(
+            "Grasp Region Volume: %s",
+            calc_ellipsoid_volume(iris_regions["grasp_region"]),
+        )
+
+        if running_as_notebook:
+            AnimateIris(
+                diagram_welded,
+                context_welded,
+                plant_welded,
+                iris_regions["grasp_region"],
+                1.0,
+                meshcat,
+                running_as_notebook=running_as_notebook,
+            )
+    # Start Region
+    if generate_prepick_region:
+        logger.info("Running Prepick Region IRIS")
+        start_common_options = create_default_common_iris_options_template(
+            containment_point=q_prepick, cspace_margin=0.02
+        )
+
+        iris_regions["prepick_region"] = create_iris_np2_region(
+            q_prepick, pick_scene_collision_checker, start_common_options
+        )
+        logger.info(
+            "Prepick Region Volume: %s",
+            calc_ellipsoid_volume(iris_regions["prepick_region"]),
+        )
+
+        if running_as_notebook:
+            AnimateIris(
+                diagram_welded,
+                context_welded,
+                plant_welded,
+                iris_regions["prepick_region"],
+                1.0,
+                meshcat,
+                running_as_notebook=running_as_notebook,
+            )
+
+    return iris_regions
+
+
+def generate_prepick_to_place_iris_regions(
+    q_initial: np.ndarray,
+    q_prepick: np.ndarray,
+    q_goal: np.ndarray,
+    pick_iris_regions: dict[str, HPolyhedron],
+    convex_hull_scene: SceneInfo,
+    place_scene_collision_checker: SceneGraphCollisionChecker,
+    meshcat: Meshcat,
+) -> dict[str, HPolyhedron]:
+    # Generate Home Region using IRIS-Zo with a bound from pick_iris_regions.
+    # Really fast, could play with parameters though.
+    logger.info("Running Home Region IRIS")
+    place_home_iris_options = create_default_common_iris_options_template(
+        containment_point=q_prepick
+    )
+
+    # Use our prepick region from our pick_plant to generate our place_home_region
+    place_home_region = create_iris_zo_region(
+        q_prepick,
+        place_scene_collision_checker,
+        place_home_iris_options,
+        bounding_region=pick_iris_regions["prepick_region"],
+    )
+
+    logger.info(
+        f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["prepick_region"])}"
+    )
+    logger.info(f"New Volume: {calc_ellipsoid_volume(place_home_region)}")
+
+    if running_as_notebook:
+        AnimateIris(
+            convex_hull_scene.diagram,
+            convex_hull_scene.context,
+            convex_hull_scene.plant,
+            place_home_region,
+            1.0,
+            meshcat,
+            running_as_notebook=running_as_notebook,
+        )
+
+    # ### Start Region (iiwa initial position)
+    # #### Iris-Zo with prior home region from free plant as a bound.
+
+    logger.info("Running Start Region IRIS")
+    place_start_iris_options = create_default_common_iris_options_template(
+        containment_point=q_initial, epsilon=0.05
+    )
+
+    # Use our actual home region (centered at q_nominal) from our pick_plant to generate our place_home_region
+    place_start_region = create_iris_zo_region(
+        q_initial,
+        place_scene_collision_checker,
+        place_start_iris_options,
+        bounding_region=pick_iris_regions["home_region"],
+    )
+
+    logger.info(
+        f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["home_region"])}",
+    )
+    logger.info(f"New Volume: {calc_ellipsoid_volume(place_start_region)}")
+
+    if running_as_notebook:
+        AnimateIris(
+            convex_hull_scene.diagram,
+            convex_hull_scene.context,
+            convex_hull_scene.plant,
+            place_start_region,
+            1.0,
+            meshcat,
+            running_as_notebook=running_as_notebook,
+        )
+
+    # ### Goal Region
+
+    logger.info("Running Goal Region IRIS")
+
+    # Create IRIS-NP-2 Region
+    # NOTE: Try and get away with as high as an eps as you can honestly
+    place_goal_iris_options = create_default_common_iris_options_template(
+        q_goal, epsilon=0.05
+    )
+    place_goal_region = create_iris_np2_region(
+        q_goal, place_scene_collision_checker, place_goal_iris_options
+    )
+    logger.info(
+        "Goal Region Volume: %s",
+        calc_ellipsoid_volume(place_goal_region),
+    )
+
+    if running_as_notebook:
+        AnimateIris(
+            convex_hull_scene.diagram,
+            convex_hull_scene.context,
+            convex_hull_scene.plant,
+            place_goal_region,
+            1.0,
+            meshcat,
+            running_as_notebook=running_as_notebook,
+        )
+
+    # ## GCS Motion Planning
+
+    place_iris_regions = {
+        "home_region": place_home_region,
+        "start_region": place_start_region,
+        "goal_region": place_goal_region,
+    }
+
+    return place_iris_regions
+
+
+def make_full_traj(
+    q_initial: np.ndarray,
+    q_grasp: np.ndarray,
+    q_prepick: np.ndarray,
+    q_goal: np.ndarray,
+    q_pick_traj: CompositeTrajectory,
+    wsg_pick_traj: PiecewisePolynomial,
+    q_place_traj: CompositeTrajectory,
+    wsg_place_traj: PiecewisePolynomial,
+    gripper_open_val: float,
+    gripper_closed_val: float,
+    pause_before_action: float = 0.5,  # pause BEFORE close/open
+    pause_after_action: float = 0.5,  # pause AFTER  close/open
+    prepick_time: float = 0.5,
+    reset_time: float = 1,  # How much time we give ourselves to reset back to our initial position
+) -> Tuple[CompositeTrajectory, CompositeTrajectory]:
+
+    # Grab object before moving.
+    all_start_keyframes = [
+        (0, q_grasp, gripper_open_val),
+        (pause_before_action, q_grasp, gripper_open_val),
+        (pause_before_action, q_grasp, gripper_closed_val),
+        (prepick_time, q_prepick, gripper_closed_val),
+    ]
+    all_start_keyframes = integrate_keyframes(all_start_keyframes)
+
+    q_start_traj, wsg_start_traj = build_trajs_from_keyframes(all_start_keyframes)
+
+    # Drop object, then manuever back to start position
+    all_end_keyframes = [
+        (0, q_goal, gripper_closed_val),
+        (pause_after_action, q_goal, gripper_closed_val),
+        (pause_after_action, q_goal, gripper_open_val),
+        (pause_after_action, q_goal, gripper_open_val),
+        (reset_time, q_initial, gripper_open_val),
+    ]
+
+    all_end_keyframes = integrate_keyframes(all_end_keyframes)
+
+    q_end_traj, wsg_end_traj = build_trajs_from_keyframes(all_end_keyframes)
+
+    # Use our original pick trajectories + our place trajectories
+    full_q_traj = CompositeTrajectory.AlignAndConcatenate(
+        [q_pick_traj, q_start_traj, q_place_traj, q_end_traj]
+    )
+    full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(
+        [wsg_pick_traj, wsg_start_traj, wsg_place_traj, wsg_end_traj]
+    )
+
+    return full_q_traj, full_wsg_traj

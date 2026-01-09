@@ -1,4 +1,5 @@
 from pydrake.all import (
+    Concatenate,
     PointCloud,
 )
 
@@ -10,6 +11,11 @@ from helpers import convert_drake_pc_to_trimesh_pc, convert_trimesh_pc_to_drake_
 
 import numpy as np
 import trimesh
+
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 # TODO: Use Open3D? Use Scipy?
 def prune_outliers_from_pc_with_trimesh(pc: PointCloud, radius:float = 0.01) -> PointCloud:
@@ -172,3 +178,118 @@ def reconcile_point_clouds(
     reconciled_pc_group = [pcs[index] for index in reconciled_pc_indices]
 
     return reconciled_pc_group, reconciled_pc_indices
+
+
+#### Reconciliation
+
+
+def get_pick_obj_point_cloud(
+    cam_point_clouds_pick_obj: dict[str, PointCloud],
+    voxel_size=0.005,
+    aggressive_filter_thresh=0.004,
+) -> PointCloud:
+    """
+    Consolidate point clouds, reconcile, and downsample to get our final point cloud
+    for our target object.
+    """
+    downsampled_pcs = {
+        cam: v.VoxelizedDownSample(voxel_size=voxel_size)
+        for cam, v in cam_point_clouds_pick_obj.items()
+    }
+    # Initial outlier pruning
+    trimmed_pcs = [
+        prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
+        for pc in downsampled_pcs.values()
+    ]
+    # Reconcile point clouds
+    target_object_pcs, remaining_pc_indices_pick = reconcile_point_clouds(
+        trimmed_pcs, radius=0.01, overlap_thresh=0.2
+    )
+
+    # What camera point cloud indices are remaining?
+    remaining_pc_names_pick_obj = [
+        pc_name
+        for i, pc_name in enumerate(cam_point_clouds_pick_obj.keys())
+        if i in remaining_pc_indices_pick
+    ]
+    logger.info(
+        f"{len(remaining_pc_indices_pick)} Point Clouds remaining after Reconciliation."
+    )
+    logger.debug(f"Remaining Point Clouds: {remaining_pc_names_pick_obj}")
+
+    merged_pcd = Concatenate(target_object_pcs)
+
+    # Further outlier pruning
+    down_sampled_pcd = merged_pcd.VoxelizedDownSample(voxel_size=voxel_size)
+    down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
+        down_sampled_pcd, radius=aggressive_filter_thresh, min_neighbors=2
+    )
+
+    return down_sampled_pcd
+
+
+def get_place_loc_point_cloud(
+    cam_point_clouds_place: dict[str, PointCloud],
+    voxel_size=0.005,
+    aggressive_filter_thresh=0.005,
+):
+    # Downsample and trim point clouds
+    downsampled_place_pcs = [
+        pc.VoxelizedDownSample(voxel_size=voxel_size)
+        for pc in cam_point_clouds_place.values()
+    ]
+    trimmed_place_pcs = [
+        prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
+        for pc in downsampled_place_pcs
+    ]
+
+    # Reconcile point clouds
+    place_location_pcs, remaining_place_pc_indices = reconcile_point_clouds(
+        trimmed_place_pcs, radius=0.01, overlap_thresh=0.2
+    )
+
+    # What camera point cloud indices are remaining?
+    remaining_pc_names_place = [
+        pc_name
+        for i, pc_name in enumerate(cam_point_clouds_place.keys())
+        if i in remaining_place_pc_indices
+    ]
+    logger.debug(f"Remaining Point Clouds: {remaining_pc_names_place}")
+    logger.info(
+        f"{len(remaining_pc_names_place)} Point Clouds remaining after Reconciliation."
+    )
+
+    merged_pcd_place = Concatenate(place_location_pcs)
+
+    # Further outlier pruning
+    # TODO: merged_pcd_place on its own does better actually (for "white box bin.").
+    # Maybe reduce processing?
+    down_sampled_pcd_place = merged_pcd_place.VoxelizedDownSample(voxel_size=voxel_size)
+    down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
+        down_sampled_pcd_place, radius=aggressive_filter_thresh, min_neighbors=2
+    )
+
+    return down_sampled_pcd_place
+
+
+def get_bbox_from_drake_pc(pc: PointCloud):
+    trimesh_place_pc = convert_drake_pc_to_trimesh_pc(pc)
+    place_loc_bounding_box: trimesh.primitives.Box = trimesh_place_pc.bounding_box
+    return place_loc_bounding_box
+
+
+def get_place_goal_pos(place_loc_bounding_box: trimesh.Trimesh, z_offset: float):
+    bbox_verts = place_loc_bounding_box.vertices
+    assert isinstance(bbox_verts, np.ndarray)
+    z_verts = bbox_verts[:, 2]
+    xy_verts = bbox_verts[:, 0:2]
+
+    x_goal_pos, y_goal_pos = np.mean(xy_verts, axis=0)
+    z_goal_pos = float(np.max(z_verts))
+
+    x_offset = 0
+    full_goal_pos_place = np.array(
+        [x_goal_pos + x_offset, y_goal_pos, z_goal_pos + z_offset]
+    )
+
+    return full_goal_pos_place

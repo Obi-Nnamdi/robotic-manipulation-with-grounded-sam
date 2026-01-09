@@ -4,7 +4,7 @@ import numpy as np
 from manipulation.meshcat_utils import AddMeshcatTriad
 
 from helpers import SetStationConfiguration, get_gripper_frame_from_plant, random_RGBA
-from scene_setup import SceneInfo
+from defs import SceneInfo
 
 logger = logging.getLogger(__name__)
 
