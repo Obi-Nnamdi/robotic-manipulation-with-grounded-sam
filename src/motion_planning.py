@@ -101,16 +101,16 @@ def solve_IK(
 
         # At the same time, constrain the finger location to be as close to the specified one
         p_gripper_finger = [0, 0.1, 0]  # hardcoded from `compute_grasp_from_points`
-        X_GFinger = RigidTransform(p_gripper_finger)
+        X_GFinger = RigidTransform(p_gripper_finger)  # type: ignore
         X_WFinger: RigidTransform = X_WG_target @ X_GFinger
         assert isinstance(X_WFinger, RigidTransform)
 
         ik.AddPositionConstraint(
             ee_frame,
-            p_gripper_finger,
+            p_gripper_finger,  # type: ignore
             plant.world_frame(),
-            X_WFinger.translation() - pos_tol,
-            X_WFinger.translation() + pos_tol,
+            X_WFinger.translation() - pos_tol,  # pyright: ignore[reportOperatorIssue]
+            X_WFinger.translation() + pos_tol,  # pyright: ignore[reportOperatorIssue]
         )
     elif mode == "gripper_priority":
         # Want the gripper to be as close to its specified position as possible:
@@ -199,7 +199,7 @@ def solve_IK_at_pos_looking_at(
 
     # Constrain angle between gripper y vector (where it's pointing) and look at direction to be small
     ik.AddAngleBetweenVectorsConstraint(
-        ee_frame, [0, 1, 0], plant.world_frame(), look_at, 0, theta_bound
+        ee_frame, [0, 1, 0], plant.world_frame(), look_at, 0, theta_bound  # type: ignore
     )
 
     # get the joint space variables
@@ -239,7 +239,7 @@ def solve_IK_at_pos_looking_down(
         plant,
         plant_context,
         goal_pos,
-        [0, 0, -1],  # Down on the world Z axis
+        [0, 0, -1],  # Down on the world Z axis # type: ignore
         ee_frame,
         q_initial,
         theta_bound,
@@ -331,7 +331,9 @@ def create_default_common_iris_options_template(
     common_options.delta = delta
     common_options.epsilon = epsilon
     if containment_point is not None:
-        common_options.containment_points = containment_point.reshape(-1, 1)
+        common_options.containment_points = containment_point.reshape(
+            -1, 1
+        )  # pyright: ignore[reportAttributeAccessIssue]
 
     return common_options
 
@@ -569,9 +571,11 @@ def gcs_trajopt_from_start_to_goal(
 def show_gcs_graph(graph_of_convex_sets: GraphOfConvexSets) -> None:
     display(
         SVG(
-            pydot.graph_from_dot_data(graph_of_convex_sets.GetGraphvizString())[
+            pydot.graph_from_dot_data(
+                graph_of_convex_sets.GetGraphvizString()
+            )[  # pyright: ignore[reportOptionalSubscript]
                 0
-            ].create_svg()
+            ].create_svg()  # pyright: ignore[reportAttributeAccessIssue]
         )
     )
 
@@ -723,13 +727,16 @@ def generate_prepick_to_place_iris_regions(
     pick_iris_regions: dict[str, HPolyhedron],
     convex_hull_scene: SceneInfo,
     place_scene_collision_checker: SceneGraphCollisionChecker,
+    home_region_epsilon: float,
+    start_region_epsilon: float,
+    goal_region_epsilon: float,
     meshcat: Meshcat,
 ) -> dict[str, HPolyhedron]:
     # Generate Home Region using IRIS-Zo with a bound from pick_iris_regions.
     # Really fast, could play with parameters though.
     logger.info("Running Home Region IRIS")
     place_home_iris_options = create_default_common_iris_options_template(
-        containment_point=q_prepick
+        containment_point=q_prepick, epsilon=home_region_epsilon
     )
 
     # Use our prepick region from our pick_plant to generate our place_home_region
@@ -761,7 +768,7 @@ def generate_prepick_to_place_iris_regions(
 
     logger.info("Running Start Region IRIS")
     place_start_iris_options = create_default_common_iris_options_template(
-        containment_point=q_initial, epsilon=0.05
+        containment_point=q_initial, epsilon=start_region_epsilon
     )
 
     # Use our actual home region (centered at q_nominal) from our pick_plant to generate our place_home_region
@@ -795,7 +802,7 @@ def generate_prepick_to_place_iris_regions(
     # Create IRIS-NP-2 Region
     # NOTE: Try and get away with as high as an eps as you can honestly
     place_goal_iris_options = create_default_common_iris_options_template(
-        q_goal, epsilon=0.05
+        q_goal, epsilon=goal_region_epsilon
     )
     place_goal_region = create_iris_np2_region(
         q_goal, place_scene_collision_checker, place_goal_iris_options
