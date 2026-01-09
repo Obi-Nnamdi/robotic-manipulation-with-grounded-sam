@@ -48,7 +48,7 @@ from pydrake.planning import GcsTrajectoryOptimization
 
 import logging
 
-from defs import SceneInfo
+from defs import ConstantsConfigInfo, SceneInfo
 from visualization import AnimateIris, visualize_position_trajectory
 
 logger = logging.getLogger(__name__)
@@ -613,10 +613,10 @@ def generate_start_to_pick_iris_regions(
     plant_welded: MultibodyPlant,
     pick_scene_collision_checker: SceneGraphCollisionChecker,
     meshcat: Meshcat,
+    config: ConstantsConfigInfo,
     generate_home_region: bool = True,
     generate_prepick_region: bool = True,
     generate_grasp_region: bool = True,
-    grasp_region_epsilon=0.001,
 ) -> dict[str, HPolyhedron]:
     iris_regions = {}
 
@@ -653,7 +653,7 @@ def generate_start_to_pick_iris_regions(
             iter_limit=1,
             delta=0.01,
             cspace_margin=0.03,
-            epsilon=grasp_region_epsilon,
+            epsilon=config.grasp_iris_region_epsilon,
         )
 
         # Force q_grasp to be in there.
@@ -727,16 +727,14 @@ def generate_prepick_to_place_iris_regions(
     pick_iris_regions: dict[str, HPolyhedron],
     convex_hull_scene: SceneInfo,
     place_scene_collision_checker: SceneGraphCollisionChecker,
-    home_region_epsilon: float,
-    start_region_epsilon: float,
-    goal_region_epsilon: float,
+    config: ConstantsConfigInfo,
     meshcat: Meshcat,
 ) -> dict[str, HPolyhedron]:
     # Generate Home Region using IRIS-Zo with a bound from pick_iris_regions.
     # Really fast, could play with parameters though.
     logger.info("Running Home Region IRIS")
     place_home_iris_options = create_default_common_iris_options_template(
-        containment_point=q_prepick, epsilon=home_region_epsilon
+        containment_point=q_prepick, epsilon=config.place_iris_home_region_epsilon
     )
 
     # Use our prepick region from our pick_plant to generate our place_home_region
@@ -768,7 +766,7 @@ def generate_prepick_to_place_iris_regions(
 
     logger.info("Running Start Region IRIS")
     place_start_iris_options = create_default_common_iris_options_template(
-        containment_point=q_initial, epsilon=start_region_epsilon
+        containment_point=q_initial, epsilon=config.place_iris_start_region_epsilon
     )
 
     # Use our actual home region (centered at q_nominal) from our pick_plant to generate our place_home_region
@@ -802,7 +800,7 @@ def generate_prepick_to_place_iris_regions(
     # Create IRIS-NP-2 Region
     # NOTE: Try and get away with as high as an eps as you can honestly
     place_goal_iris_options = create_default_common_iris_options_template(
-        q_goal, epsilon=goal_region_epsilon
+        q_goal, epsilon=config.place_iris_goal_region_epsilon
     )
     place_goal_region = create_iris_np2_region(
         q_goal, place_scene_collision_checker, place_goal_iris_options

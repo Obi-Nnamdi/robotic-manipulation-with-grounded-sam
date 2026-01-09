@@ -423,8 +423,8 @@ def execute_and_simulate_command(
         welded_scene.plant,
         pick_scene_collision_checker,
         meshcat,
+        config=config,
         generate_home_region=(not using_home_cache),
-        grasp_region_epsilon=config.grasp_iris_region_epsilon,
     )
 
     if using_home_cache:
@@ -517,9 +517,7 @@ def execute_and_simulate_command(
         pick_iris_regions,
         convex_hull_welded_gripper_scene,
         place_scene_collision_checker,
-        config.place_iris_goal_region_epsilon,
-        config.place_iris_start_region_epsilon,
-        config.place_iris_goal_region_epsilon,
+        config,
         meshcat,
     )
 
