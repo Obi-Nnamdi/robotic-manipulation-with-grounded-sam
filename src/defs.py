@@ -113,3 +113,15 @@ class ConstantsConfigInfo:
     def __post_init__(self):
         if not self.validate():
             raise ValueError("Wrong Types.")
+
+
+def validate_commands(command_list: list) -> list[PickPlaceCommandType]:
+    pick_place_commands: list[PickPlaceCommandType] = []
+    for command in command_list:
+        assert len(command) == 2
+        assert isinstance(command[0], str)
+        assert isinstance(command[1], str)
+
+        pick_place_commands.append(tuple(command))
+
+    return pick_place_commands

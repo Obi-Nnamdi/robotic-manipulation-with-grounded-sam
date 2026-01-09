@@ -1,0 +1,6 @@
+commands:
+  # NOTE: Commands must end with a period.
+  # [Pick, Place]
+  - ["light blue letter.", "white box bin."]
+  - ["mustard bottle on table.", "white box bin."]
+  - ["blue can.", "white box bin."]

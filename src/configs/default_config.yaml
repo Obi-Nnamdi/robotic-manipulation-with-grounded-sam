@@ -1,8 +1,3 @@
-commands:
-  # NOTE: Commands must end with a period.
-  # [Pick, Place]
-  - ["light blue letter.", "white box bin."]
-  - ["mustard bottle on table.", "white box bin."]
 constants:
   verbose: False  # Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
   verbose_output_save_dir: "./media/output" # Defined from /src working directory

@@ -6,9 +6,15 @@ import argparse
 # Get config file
 parser = argparse.ArgumentParser()
 parser.add_argument(
+    "-e",
+    "--command_file",
+    help="Commands File path containing commands. Can be the same file as the constants file.",
+    default="./configs/default_commands.yaml",
+)
+parser.add_argument(
     "-c",
     "--config_file",
-    help="Config File path containing commands and constants.",
+    help="Config File path containing constants.",
     default="./configs/default_config.yaml",
 )
 args = parser.parse_args()
@@ -20,7 +26,7 @@ from pydrake.all import StartMeshcat, Meshcat, CompositeTrajectory
 
 import logging
 
-from defs import ConstantsConfigInfo, PickPlaceCommandType
+from defs import ConstantsConfigInfo, validate_commands
 from sim_command import execute_and_simulate_command, sim_trajectories
 from script_setup import setup_logging
 
@@ -30,7 +36,6 @@ from scene_setup import (
 )
 from helpers import (
     clear_meshcat_anim,
-    get_dict_value,
     get_iiwa_q_nominal,
     save_meshcat_html,
     suspend_meshcat,
@@ -50,21 +55,17 @@ import yaml
 with open(args.config_file) as f:
     config_data = yaml.safe_load(f)
 
-commands_config = config_data["commands"]
-constants: dict = config_data["constants"]
+with open(args.command_file) as f:
+    command_data = yaml.safe_load(f)
+    print(command_data["commands"])
+
 
 # Direct dictionary restructuring, relies on yaml and dataclass fields matching exactly.
 config = ConstantsConfigInfo(**config_data["constants"])
-
 # TODO: Would need to modify a few functions to have this be a config parameter
 Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 
-pick_place_commands: list[PickPlaceCommandType] = [
-    ("light blue letter.", "white box bin."),
-    ("mustard bottle on table.", "white box bin."),
-    # ("mustard bottle.", "white box bin."), # Requires "base" grounding model
-    # ("blue can.", "white box bin."),
-]
+pick_place_commands = validate_commands(command_data["commands"])
 
 #########
 
