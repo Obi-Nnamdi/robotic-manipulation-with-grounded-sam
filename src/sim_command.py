@@ -1,5 +1,5 @@
 from typing import Tuple
-from defs import PickPlaceCommandType, SceneInfo
+from defs import ConstantsConfigInfo, PickPlaceCommandType, SceneInfo
 from grasps import compute_prepick_pose, sample_grasp
 from helpers import (
     SetStationConfiguration,
@@ -262,6 +262,7 @@ def execute_and_simulate_command(
     pick_velocity_limit_factor: float,
     place_velocity_limit_factor: float,
     meshcat: Meshcat,
+    config: ConstantsConfigInfo,
 ):
     start_time = time.perf_counter()
 
@@ -478,7 +479,6 @@ def execute_and_simulate_command(
     )
 
     # ### Put Test-Weld Plant in prepick position
-    X_WG_prepick = compute_prepick_pose(X_WGsampled)
     convex_hull_welded_gripper_scene.plant.SetPositions(
         convex_hull_welded_gripper_scene.plant_context, q_prepick
     )
@@ -508,6 +508,9 @@ def execute_and_simulate_command(
         pick_iris_regions,
         convex_hull_welded_gripper_scene,
         place_scene_collision_checker,
+        config.place_iris_goal_region_epsilon,
+        config.place_iris_start_region_epsilon,
+        config.place_iris_goal_region_epsilon,
         meshcat,
     )
 

@@ -1,7 +1,7 @@
 constants:
   # NOTE: When making your own config files, not every value has to be specified. Default values (listed here) get filled in automatically.
-  
-  verbose: False  # Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
+
+  verbose: True  # Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
   verbose_output_save_dir: "./media/output" # Defined from /src working directory
   log_save_file: "main_log.log"
 
@@ -21,3 +21,13 @@ constants:
   pick_velocity_limit_factor: 0.4  # What proportion of the robot's total speed we're allowed to go when picking up our object
   # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
   place_velocity_limit_factor: 0.4  # What proportion of the robot's total speed we're allowed to go when placing our object
+
+  place_iris_home_region_epsilon: 0.01
+  place_iris_start_region_epsilon: 0.05
+  place_iris_goal_region_epsilon: 0.05
+
+  # TODO: Set Scenario file? (would have to change how I parse pretty wildly since I have hacks around it) - maybe set a global variable in the defs file? Idk.
+  # E.g. use a singleton or something like this? https://www.index.dev/blog/how-to-set-global-variables-python
+  # TODO: Set cameras we're using?
+  # TODO: GroundedSAM models?
+  # TODO: q_initial?

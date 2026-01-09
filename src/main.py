@@ -146,6 +146,7 @@ for i, command in enumerate(pick_place_commands):
             pick_velocity_limit_factor=config.pick_velocity_limit_factor,
             place_velocity_limit_factor=config.place_velocity_limit_factor,
             meshcat=meshcat,
+            config=config,
         )
     )
 

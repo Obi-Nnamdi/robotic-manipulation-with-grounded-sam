@@ -53,6 +53,9 @@ class ConstantsConfigInfo:
         use_iris_cache_on_first_iter: Uses the IRIS cache from other runs to speed up the first command of this one.
         pick_velocity_limit_factor: What proportion of the robot's total speed we're allowed to go when picking up our object.
         place_velocity_limit_factor: What proportion of the robot's total speed we're allowed to go when placing our object.
+        place_iris_home_region_epsilon: Epsilon value when creating IRIS-NP2 around home (prepick) region for pick -> place planning
+        place_iris_start_region_epsilon: Epsilon value when creating IRIS-NP2 around start region for pick -> place planning
+        place_iris_goal_region_epsilon: Epsilon value when creating IRIS-NP2 around goal region for pick -> place planning
     """
 
     verbose: bool = field(default=False)
@@ -79,6 +82,10 @@ class ConstantsConfigInfo:
     # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
     pick_velocity_limit_factor: float | int = field(default=0.4)
     place_velocity_limit_factor: float | int = field(default=0.4)
+
+    place_iris_home_region_epsilon: float = field(default=0.01)
+    place_iris_start_region_epsilon: float = field(default=0.05)
+    place_iris_goal_region_epsilon: float = field(default=0.05)
 
     @property
     def _path_verbose_output_save_dir(self) -> Path:
