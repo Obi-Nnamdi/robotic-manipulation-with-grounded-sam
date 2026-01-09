@@ -2,10 +2,7 @@
 # TODO: Define Commands, and implement main loop.
 # TODO: Add YAML caching for faster region generation
 
-from pydrake.all import (
-    StartMeshcat,
-    Meshcat,
-)
+from pydrake.all import StartMeshcat, Meshcat
 
 
 import logging
@@ -19,6 +16,7 @@ from scene_setup import (
     setup_grounded_sam,
 )
 from helpers import (
+    clear_meshcat_anim,
     get_iiwa_q_nominal,
     suspend_meshcat,
 )
@@ -30,7 +28,8 @@ import numpy as np
 
 
 ######### Constants
-DEBUG = False
+DEBUG = True
+
 Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 DEBUG_SAVE_DIR = Path("./media/debug")
 LOG_SAVE_FILE = "main_log.log"
@@ -96,33 +95,38 @@ main_scene = create_main_scene(meshcat)
 grounded_sam_context = setup_grounded_sam()
 
 
-target_obj_text_prompt, place_text_prompt = pick_place_commands[0]
-command_q_traj, command_wsg_traj, current_sim_positions, current_sim_velocities = (
-    execute_and_simulate_command(
-        pick_place_commands[0],
-        grounded_sam_context,
-        main_scene,
-        iiwa_q_initial=Q_INITIAL,
-        debug=DEBUG,
-        debug_save_dir=DEBUG_SAVE_DIR,
-        gripper_open_val=GRIPPER_OPEN,
-        gripper_close_val=GRIPPER_CLOSE,
-        place_z_offset=PLACE_Z_OFFSET,
-        grasp_samples=GRASP_SAMPLES,
-        grasp_iris_region_epsilon=GRASP_IRIS_REGION_EPSILON,
-        pick_iris_regions_save_path=PICK_IRIS_REGIONS_SAVE_PATH,
-        use_iris_cache=USE_IRIS_CACHE_ON_FIRST_ITER,
-        pick_velocity_limit_factor=PICK_VELOCITY_LIMIT_FACTOR,
-        place_velocity_limit_factor=PLACE_VELOCITY_LIMIT_FACTOR,
-        meshcat=meshcat,
+for i, command in enumerate(pick_place_commands):
+    debug_folder = DEBUG_SAVE_DIR / f"command_{i}"
+    os.makedirs(debug_folder, exist_ok=True)
+    use_iris_cache = i != 0 or USE_IRIS_CACHE_ON_FIRST_ITER
+
+    command_q_traj, command_wsg_traj, current_sim_positions, current_sim_velocities = (
+        execute_and_simulate_command(
+            command,
+            grounded_sam_context,
+            main_scene,
+            iiwa_q_initial=Q_INITIAL,
+            debug=DEBUG,
+            debug_save_dir=debug_folder,
+            gripper_open_val=GRIPPER_OPEN,
+            gripper_close_val=GRIPPER_CLOSE,
+            place_z_offset=PLACE_Z_OFFSET,
+            grasp_samples=GRASP_SAMPLES,
+            grasp_iris_region_epsilon=GRASP_IRIS_REGION_EPSILON,
+            pick_iris_regions_save_path=PICK_IRIS_REGIONS_SAVE_PATH,
+            use_iris_cache=USE_IRIS_CACHE_ON_FIRST_ITER,
+            pick_velocity_limit_factor=PICK_VELOCITY_LIMIT_FACTOR,
+            place_velocity_limit_factor=PLACE_VELOCITY_LIMIT_FACTOR,
+            meshcat=meshcat,
+        )
     )
-)
 
-logger.info("Updating Main Plant with Sim State (Position, Velocity)")
+    # Wait for user input before next command, where they can see what happened.
+    suspend_meshcat(meshcat, "Continue")
 
-main_scene.plant.SetPositions(main_scene.plant_context, current_sim_positions)
-main_scene.plant.SetVelocities(main_scene.plant_context, current_sim_velocities)
+    logger.info("Updating Main Plant with Sim State (Position, Velocity)")
+    main_scene.plant.SetPositions(main_scene.plant_context, current_sim_positions)
+    main_scene.plant.SetVelocities(main_scene.plant_context, current_sim_velocities)
+    main_scene.diagram.ForcedPublish(main_scene.context)
 
-main_scene.diagram.ForcedPublish(main_scene.context)
-
-suspend_meshcat(meshcat)
+    clear_meshcat_anim(meshcat)

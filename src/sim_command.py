@@ -76,7 +76,10 @@ logger = logging.getLogger(__name__)
 
 
 def sim_trajectories(
-    q_traj: Trajectory, wsg_traj: Trajectory, meshcat: Meshcat | None = None
+    q_traj: Trajectory,
+    wsg_traj: Trajectory,
+    meshcat: Meshcat | None = None,
+    resume_from_scene: SceneInfo | None = None,
 ) -> tuple[DiagramBuilder, RobotDiagram, Context]:
     """
     Create station for simulating the trajectories of an iiwa and wsg
@@ -114,6 +117,22 @@ def sim_trajectories(
         simulation.set_target_realtime_rate(1.0)
 
     context_sim = simulation.get_mutable_context()
+
+    if resume_from_scene is not None:
+        # Copy over plant positions and velocities
+        plant_sim = station_sim.plant()
+        plant_sim_context = station_sim.plant().GetMyContextFromRoot(context_sim)
+
+        plant_sim.SetPositions(
+            plant_sim_context,
+            resume_from_scene.plant.GetPositions(resume_from_scene.plant_context),
+        )
+
+        plant_sim.SetVelocities(
+            plant_sim_context,
+            resume_from_scene.plant.GetVelocities(resume_from_scene.plant_context),
+        )
+
     diagram_sim.ForcedPublish(context_sim)
 
     # Record to meshcat and run simulation
@@ -433,8 +452,9 @@ def execute_and_simulate_command(
     # Make a new plant
     if debug:
         logger.info("Simulating Start to Grasp Trajectory")
+        reset_plant_to_q_nominal(main_scene)
         builder_sim, station_sim, sim_context = sim_trajectories(
-            q_pick_traj, wsg_pick_traj, meshcat
+            q_pick_traj, wsg_pick_traj, meshcat, main_scene
         )
         html_save_dir = debug_save_dir / "start_to_grasp_meshcat.html"
         logger.debug(f"Saving Meshcat output to {html_save_dir}")
@@ -532,10 +552,10 @@ def execute_and_simulate_command(
     )
 
     # Final Simulation
-
     logger.info("Simulating Start -> Pick -> Place Trajectory")
+    reset_plant_to_q_nominal(main_scene)
     builder_sim, station_sim, sim_context = sim_trajectories(
-        full_q_traj, full_wsg_traj, meshcat
+        full_q_traj, full_wsg_traj, meshcat, main_scene
     )
     logger.info("Simulation completed successfully!")
 

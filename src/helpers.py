@@ -3,6 +3,7 @@ from PIL import Image
 from pydrake.all import (
     DiagramBuilder,
     ImageRgba8U,
+    MeshcatAnimation,
     RobotDiagram,
     PointCloud,
     RigidTransform,
@@ -616,3 +617,18 @@ def suspend_meshcat(meshcat: Meshcat, button_name="Quit"):
         pass
 
     meshcat.DeleteButton(button_name)
+
+
+def clear_meshcat_anim(meshcat: Meshcat) -> None:
+    # TODO: Both empty for some reason, seems that Drake can't.
+    logger.debug("Sliders: %s", meshcat.GetSliderNames())
+    logger.debug("Buttons: %s", meshcat.GetButtonNames())
+
+    # TODO: No idea how to remove the actual "animation" popup button.
+    # Can't set an animation GUI to be empty and the actual documentation doesn't seem to have an idea either?
+    # (Source:  https://drake.mit.edu/doxygen_cxx/classdrake_1_1geometry_1_1_meshcat.html#aa4272f092573240b5824fbc8caa049ce)
+    logger.debug("Clearing Meshcat Animation")
+    meshcat.DeleteRecording()
+    meshcat.DeleteAddedControls()
+    empty_animation = MeshcatAnimation()
+    meshcat.SetAnimation(empty_animation)
