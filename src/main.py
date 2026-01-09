@@ -20,6 +20,7 @@ from scene_setup import (
 )
 from helpers import (
     get_iiwa_q_nominal,
+    suspend_meshcat,
 )
 
 
@@ -77,11 +78,12 @@ logger.info("Commands: %s", pick_place_commands)
 # Start meshcat for visualization
 meshcat = StartMeshcat()
 assert isinstance(meshcat, Meshcat)
-
-logger.debug("Click the link above to open Meshcat in your browser!")
+logger.info("Click the link above to open Meshcat in your browser!")
 
 
 # Create media folder
+# TODO: make more explicit why we need this folder through code reorg?
+# Comes from convex hull.
 if not os.path.exists("./media"):
     logger.debug("Creating Media Directory")
     os.mkdir("./media")
@@ -95,21 +97,32 @@ grounded_sam_context = setup_grounded_sam()
 
 
 target_obj_text_prompt, place_text_prompt = pick_place_commands[0]
-execute_and_simulate_command(
-    pick_place_commands[0],
-    grounded_sam_context,
-    main_scene,
-    iiwa_q_initial=Q_INITIAL,
-    debug=DEBUG,
-    debug_save_dir=DEBUG_SAVE_DIR,
-    gripper_open_val=GRIPPER_OPEN,
-    gripper_close_val=GRIPPER_CLOSE,
-    place_z_offset=PLACE_Z_OFFSET,
-    grasp_samples=GRASP_SAMPLES,
-    grasp_iris_region_epsilon=GRASP_IRIS_REGION_EPSILON,
-    pick_iris_regions_save_path=PICK_IRIS_REGIONS_SAVE_PATH,
-    use_iris_cache=USE_IRIS_CACHE_ON_FIRST_ITER,
-    pick_velocity_limit_factor=PICK_VELOCITY_LIMIT_FACTOR,
-    place_velocity_limit_factor=PLACE_VELOCITY_LIMIT_FACTOR,
-    meshcat=meshcat,
+command_q_traj, command_wsg_traj, current_sim_positions, current_sim_velocities = (
+    execute_and_simulate_command(
+        pick_place_commands[0],
+        grounded_sam_context,
+        main_scene,
+        iiwa_q_initial=Q_INITIAL,
+        debug=DEBUG,
+        debug_save_dir=DEBUG_SAVE_DIR,
+        gripper_open_val=GRIPPER_OPEN,
+        gripper_close_val=GRIPPER_CLOSE,
+        place_z_offset=PLACE_Z_OFFSET,
+        grasp_samples=GRASP_SAMPLES,
+        grasp_iris_region_epsilon=GRASP_IRIS_REGION_EPSILON,
+        pick_iris_regions_save_path=PICK_IRIS_REGIONS_SAVE_PATH,
+        use_iris_cache=USE_IRIS_CACHE_ON_FIRST_ITER,
+        pick_velocity_limit_factor=PICK_VELOCITY_LIMIT_FACTOR,
+        place_velocity_limit_factor=PLACE_VELOCITY_LIMIT_FACTOR,
+        meshcat=meshcat,
+    )
 )
+
+logger.info("Updating Main Plant with Sim State (Position, Velocity)")
+
+main_scene.plant.SetPositions(main_scene.plant_context, current_sim_positions)
+main_scene.plant.SetVelocities(main_scene.plant_context, current_sim_velocities)
+
+main_scene.diagram.ForcedPublish(main_scene.context)
+
+suspend_meshcat(meshcat)

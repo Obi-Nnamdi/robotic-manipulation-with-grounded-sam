@@ -387,7 +387,7 @@ def execute_and_simulate_command(
     )
 
     # ## Motion Planning between Initial to Grasp
-    using_home_cache = use_iris_cache and True
+    using_home_cache = use_iris_cache
     pick_iris_regions = generate_start_to_pick_iris_regions(
         iiwa_q_initial,
         q_grasp,
@@ -516,8 +516,6 @@ def execute_and_simulate_command(
     )
     wsg_place_traj = create_wsg_companion_traj(q_place_traj, gripper_close_val)
 
-    # current_sim_positions = plant_sim.GetPositions(plant_sim_context)
-
     # # Putting Everything together and Final Sim
 
     full_q_traj, full_wsg_traj = make_full_traj(
@@ -539,9 +537,24 @@ def execute_and_simulate_command(
     builder_sim, station_sim, sim_context = sim_trajectories(
         full_q_traj, full_wsg_traj, meshcat
     )
-    save_meshcat_html(meshcat, debug_save_dir / "full_pick_to_place_sim_meshcat.html")
+    logger.info("Simulation completed successfully!")
 
-    suspend_meshcat(meshcat)
+    if debug:
+        logger.info("Saving full simulation of this command's execution:")
+        full_sim_html_save_path = debug_save_dir / "full_pick_to_place_sim_meshcat.html"
+
+        save_meshcat_html(meshcat, full_sim_html_save_path)
+        logger.debug("HTML Save path: %s", full_sim_html_save_path)
+
+    # Set the plant to have the final sim positions and return our final trajectories
+    final_sim_positions = station_sim.plant().GetPositions(
+        station_sim.plant().GetMyContextFromRoot(sim_context)
+    )
+    final_sim_velocities = station_sim.plant().GetVelocities(
+        station_sim.plant().GetMyContextFromRoot(sim_context)
+    )
+
+    return full_q_traj, full_wsg_traj, final_sim_positions, final_sim_velocities
 
 
 def scale_gcs_trajectory(
