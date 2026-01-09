@@ -1,7 +1,7 @@
 import logging
 
 import numpy as np
-from manipulation.meshcat_utils import AddMeshcatTriad
+from manipulation.meshcat_utils import AddMeshcatTriad, PublishPositionTrajectory
 
 from helpers import SetStationConfiguration, get_gripper_frame_from_plant, random_RGBA
 from defs import SceneInfo
@@ -9,7 +9,23 @@ from defs import SceneInfo
 logger = logging.getLogger(__name__)
 
 
-from pydrake.all import Meshcat, PointCloud, ReadObjToTriangleSurfaceMesh, Rgba, RigidTransform, Sphere
+from pydrake.all import (
+    Context,
+    Diagram,
+    HPolyhedron,
+    MathematicalProgram,
+    Meshcat,
+    MultibodyPlant,
+    PointCloud,
+    ReadObjToTriangleSurfaceMesh,
+    Rgba,
+    RigidTransform,
+    RobotDiagram,
+    Solve,
+    Sphere,
+    Trajectory,
+    MeshcatVisualizer,
+)
 import trimesh
 from manipulation import running_as_notebook
 
@@ -128,3 +144,72 @@ def visualize_q_goal(convex_hull_scene: SceneInfo, meshcat: Meshcat, q_sol: np.n
     convex_hull_scene.plant.SetPositions(convex_hull_scene.plant_context, q_sol)
     X_WGfinal = gripper_frame_test_weld.CalcPoseInWorld(convex_hull_scene.plant_context)
     AddMeshcatTriad(meshcat, "goal_config", X_PT=X_WGfinal, opacity=0.5)
+
+
+def visualize_position_trajectory(
+    traj: Trajectory, debug_station: RobotDiagram, debug_root_context: Context
+) -> None:
+    plant = debug_station.plant()
+    visualizer = debug_station.GetSubsystemByName("meshcat_visualizer(illustration)")
+    assert isinstance(visualizer, MeshcatVisualizer)
+    PublishPositionTrajectory(traj, debug_root_context, plant, visualizer)
+    visualizer.ForcedPublish(visualizer.GetMyContextFromRoot(debug_root_context))
+
+
+def AnimateIris(
+    root_diagram: Diagram,
+    root_context: Context,
+    plant: MultibodyPlant,
+    region: HPolyhedron,
+    speed: float,
+    meshcat: Meshcat,
+    running_as_notebook: bool = True,
+) -> None:
+    """
+    A simple hit-and-run-style idea for visualizing the IRIS regions:
+    1. Start at the center. Pick a random direction and run to the boundary.
+    2. Pick a new random direction; project it onto the current boundary, and run along
+       it. Repeat
+    """
+
+    plant_context = plant.GetMyContextFromRoot(root_context)
+
+    q = region.ChebyshevCenter()
+    plant.SetPositions(plant_context, q)
+    root_diagram.ForcedPublish(root_context)
+
+    print("Press the 'Stop Animation' button in Meshcat to continue.")
+    meshcat.AddButton("Stop Animation", "Escape")
+
+    rng = np.random.default_rng()
+    nq = plant.num_positions()
+    prog = MathematicalProgram()
+    qvar = prog.NewContinuousVariables(nq, "q")
+    prog.AddLinearConstraint(region.A(), 0 * region.b() - np.inf, region.b(), qvar)
+    cost = prog.AddLinearCost(np.ones((nq, 1)), qvar)
+
+    while meshcat.GetButtonClicks("Stop Animation") < 1:
+        direction = rng.standard_normal(nq)
+        cost.evaluator().UpdateCoefficients(direction)
+
+        result = Solve(prog)
+        assert result.is_success()
+
+        q_next = result.GetSolution(qvar)
+
+        # Animate between q and q_next (at speed):
+        # TODO: normalize step size to speed... e.g. something like
+        # 20 * np.linalg.norm(q_next - q) / speed
+        for t in np.append(np.arange(0, 1, 0.05), 1):
+            qs = t * q_next + (1 - t) * q
+            plant.SetPositions(plant_context, qs)
+            root_diagram.ForcedPublish(root_context)
+            if running_as_notebook:
+                time.sleep(0.05)
+
+        q = q_next
+
+        if not running_as_notebook:
+            break
+
+    meshcat.DeleteButton("Stop Animation")

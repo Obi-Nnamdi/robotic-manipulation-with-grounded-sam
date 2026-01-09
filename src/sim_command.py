@@ -1,9 +1,11 @@
+from typing import Tuple
 from defs import PickPlaceCommandType, SceneInfo
 from grasps import compute_prepick_pose, sample_grasp
 from helpers import (
     SetStationConfiguration,
     convert_drake_pc_to_trimesh_pc,
     create_convex_hull_sdf,
+    create_living_room_scene,
     get_all_camera_images,
     get_iiwa_model_instance_index,
     save_meshcat_html,
@@ -16,13 +18,10 @@ from model import (
     run_grounded_model_for_each_image,
 )
 from motion_planning import (
-    create_wsg_companion_traj,
     find_q_goal,
     gcs_trajopt_from_start_to_goal,
     generate_prepick_to_place_iris_regions,
     generate_start_to_pick_iris_regions,
-    make_full_traj,
-    sim_trajectories,
 )
 from reconciliation import (
     get_bbox_from_drake_pc,
@@ -46,15 +45,25 @@ from visualization import (
     visualize_q_goal,
 )
 
+from manipulation import running_as_notebook
 
 import numpy as np
 import trimesh
 from pydrake.all import (
+    BezierCurve,
+    CompositeTrajectory,
+    Context,
+    DiagramBuilder,
     LoadIrisRegionsYamlFile,
+    PiecewisePolynomial,
     PointCloud,
     RigidTransform,
+    RobotDiagram,
     SaveIrisRegionsYamlFile,
     Meshcat,
+    Simulator,
+    Trajectory,
+    TrajectorySource,
 )
 
 
@@ -64,6 +73,156 @@ from pathlib import Path
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def sim_trajectories(
+    q_traj: Trajectory, wsg_traj: Trajectory, meshcat: Meshcat | None = None
+) -> tuple[DiagramBuilder, RobotDiagram, Context]:
+    """
+    Create station for simulating the trajectories of an iiwa and wsg
+    inside the living room.
+
+    :param q_traj: Description
+    :param wsg_traj: Description
+    :param meshcat: Description
+    :type meshcat: Meshcat | None
+    """
+    if meshcat:
+        # Reset meshcat
+        meshcat.Delete()
+
+    builder_sim, station_sim = create_living_room_scene(
+        meshcat, add_point_clouds=False, weld_gripper=False
+    )
+
+    # Connect up iiwa imports
+    traj_q_system = builder_sim.AddSystem(TrajectorySource(q_traj))
+    builder_sim.Connect(
+        traj_q_system.get_output_port(0), station_sim.GetInputPort("iiwa.position")
+    )
+
+    # Connect up wsg imports
+    wsg_position_source = builder_sim.AddSystem(TrajectorySource(wsg_traj))
+    builder_sim.Connect(
+        wsg_position_source.get_output_port(0),
+        station_sim.GetInputPort("gripper.position"),
+    )
+
+    diagram_sim = builder_sim.Build()
+    simulation = Simulator(diagram_sim)
+    if running_as_notebook:
+        simulation.set_target_realtime_rate(1.0)
+
+    context_sim = simulation.get_mutable_context()
+    diagram_sim.ForcedPublish(context_sim)
+
+    # Record to meshcat and run simulation
+    if meshcat:
+        meshcat.StartRecording()
+
+    simulation.Initialize()
+    simulation.AdvanceTo(q_traj.end_time())
+    # simulation.AdvanceTo(q_traj.end_time() if running_as_notebook else 0.1)
+
+    if meshcat:
+        meshcat.StopRecording()
+        meshcat.PublishRecording()
+
+    return builder_sim, station_sim, context_sim
+
+
+def _q7(q: tuple | np.ndarray) -> np.ndarray:
+    """Ensure a 7-DoF joint vector shaped (7,)."""
+    return np.asarray(q, float).reshape(
+        7,
+    )
+
+
+def build_trajs_from_keyframes(
+    all_keyframes: list[tuple[float, np.ndarray, float]],
+) -> tuple[PiecewisePolynomial, PiecewisePolynomial]:
+    """
+    Build iiwa and wsg trajectories from keyframes of the form (time, iiwa_state, wsg_state)
+    """
+    keyframe_times = [time for time, *_ in all_keyframes]
+    q_samples = np.stack([_q7(sample) for _, sample, _ in all_keyframes], axis=1)
+    wsg_samples = np.asarray([sample for _, _, sample in all_keyframes]).reshape(1, -1)
+
+    q_traj = PiecewisePolynomial.FirstOrderHold(keyframe_times, q_samples)
+    wsg_traj = PiecewisePolynomial.FirstOrderHold(keyframe_times, wsg_samples)
+
+    return q_traj, wsg_traj
+
+
+def create_wsg_companion_traj(
+    q_traj: Trajectory, wsg_value: float
+) -> PiecewisePolynomial:
+    """
+    Creates a companion trajectory that holds the wsg at some value for an iiwa trajectory.
+    """
+
+    # Iiwa values don't matter here
+    wsg_keyframes = [
+        (q_traj.start_time(), np.zeros(7), wsg_value),
+        (q_traj.end_time(), np.zeros(7), wsg_value),
+    ]
+
+    _, wsg_traj = build_trajs_from_keyframes(wsg_keyframes)
+
+    return wsg_traj
+
+
+def make_full_traj(
+    q_initial: np.ndarray,
+    q_grasp: np.ndarray,
+    q_prepick: np.ndarray,
+    q_goal: np.ndarray,
+    q_pick_traj: CompositeTrajectory,
+    wsg_pick_traj: PiecewisePolynomial,
+    q_place_traj: CompositeTrajectory,
+    wsg_place_traj: PiecewisePolynomial,
+    gripper_open_val: float,
+    gripper_closed_val: float,
+    pause_before_action: float = 0.5,  # pause BEFORE close/open
+    pause_after_action: float = 0.5,  # pause AFTER  close/open
+    prepick_time: float = 0.5,
+    reset_time: float = 1,  # How much time we give ourselves to reset back to our initial position
+) -> Tuple[CompositeTrajectory, CompositeTrajectory]:
+
+    # Grab object before moving.
+    all_start_keyframes = [
+        (0, q_grasp, gripper_open_val),
+        (pause_before_action, q_grasp, gripper_open_val),
+        (pause_before_action, q_grasp, gripper_closed_val),
+        (prepick_time, q_prepick, gripper_closed_val),
+    ]
+    all_start_keyframes = integrate_keyframes(all_start_keyframes)
+
+    q_start_traj, wsg_start_traj = build_trajs_from_keyframes(all_start_keyframes)
+
+    # Drop object, then manuever back to start position
+    all_end_keyframes = [
+        (0, q_goal, gripper_closed_val),
+        (pause_after_action, q_goal, gripper_closed_val),
+        (pause_after_action, q_goal, gripper_open_val),
+        (pause_after_action, q_goal, gripper_open_val),
+        (reset_time, q_initial, gripper_open_val),
+    ]
+
+    all_end_keyframes = integrate_keyframes(all_end_keyframes)
+
+    q_end_traj, wsg_end_traj = build_trajs_from_keyframes(all_end_keyframes)
+
+    # Use our original pick trajectories + our place trajectories
+    full_q_traj = CompositeTrajectory.AlignAndConcatenate(
+        [q_pick_traj, q_start_traj, q_place_traj, q_end_traj]
+    )
+    full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(
+        [wsg_pick_traj, wsg_start_traj, wsg_place_traj, wsg_end_traj]
+    )
+
+    return full_q_traj, full_wsg_traj
+
 
 def execute_and_simulate_command(
     command: PickPlaceCommandType,
@@ -79,7 +238,7 @@ def execute_and_simulate_command(
     grasp_samples: int,
     grasp_iris_region_epsilon: float,
     pick_iris_regions_save_path: Path,
-    use_iris_cache_on_first_iter: bool,
+    use_iris_cache: bool,
     pick_velocity_limit_factor: float,
     place_velocity_limit_factor: float,
     meshcat: Meshcat,
@@ -228,7 +387,7 @@ def execute_and_simulate_command(
     )
 
     # ## Motion Planning between Initial to Grasp
-    using_home_cache = use_iris_cache_on_first_iter and True
+    using_home_cache = use_iris_cache and True
     pick_iris_regions = generate_start_to_pick_iris_regions(
         iiwa_q_initial,
         q_grasp,
@@ -243,12 +402,15 @@ def execute_and_simulate_command(
     )
 
     if using_home_cache:
+        logger.info("Loading Home IRIS Region from Cache")
+        logger.debug(f"Cache Location: {pick_iris_regions_save_path.absolute()}")
         pick_iris_regions_cache = LoadIrisRegionsYamlFile(pick_iris_regions_save_path)
         # Reuse the home region from our cache.
         pick_iris_regions["home_region"] = pick_iris_regions_cache["home_region"]
 
     # Save Cache
     SaveIrisRegionsYamlFile(pick_iris_regions_save_path, pick_iris_regions)
+    logger.debug(f"Saved Cache to Location: {pick_iris_regions_save_path.absolute}")
 
     q_pick_traj = gcs_trajopt_from_start_to_goal(
         welded_scene.plant,
@@ -380,3 +542,52 @@ def execute_and_simulate_command(
     save_meshcat_html(meshcat, debug_save_dir / "full_pick_to_place_sim_meshcat.html")
 
     suspend_meshcat(meshcat)
+
+
+def scale_gcs_trajectory(
+    traj: CompositeTrajectory, speed_factor=1.0
+) -> CompositeTrajectory:
+    """
+    Modifies the speed of a CompositeTrajectory of Bezier curves by a speed factor.
+    (higher is slower.)
+    """
+    new_traj_segments = []
+    for segment_id in range(traj.get_number_of_segments()):
+        segment_curve = traj.segment(segment_id)
+        assert isinstance(segment_curve, BezierCurve)
+
+        new_start = segment_curve.start_time() * speed_factor
+        new_end = segment_curve.end_time() * speed_factor
+        new_curve = BezierCurve(new_start, new_end, segment_curve.control_points())
+
+        new_traj_segments.append(new_curve)
+
+    return CompositeTrajectory(new_traj_segments)
+
+
+def retime_gcs_trajectory(
+    traj: CompositeTrajectory, duration=1.0
+) -> CompositeTrajectory:
+    """
+    Modifies the speed of a CompositeTrajectory of Bezier curves to have a duration of `duration`.
+    """
+    # Assume start time is always 0 or things get weird
+    assert traj.start_time() == 0
+
+    current_duration = traj.end_time()
+    return scale_gcs_trajectory(traj, duration / current_duration)
+
+
+def integrate_keyframes(
+    all_keyframes: list[tuple[float, np.ndarray, float]],
+) -> list[tuple[float, np.ndarray, float]]:
+    """
+    Convert from keyframes representing duration to keyframes representing exact time.
+    """
+    time_acc = 0
+    new_keyframes = []
+    for time, q_sample, wsg_sample in all_keyframes:
+        time_acc += time
+        new_keyframes.append([time_acc, q_sample, wsg_sample])
+
+    return new_keyframes

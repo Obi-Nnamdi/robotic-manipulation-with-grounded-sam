@@ -108,7 +108,7 @@ execute_and_simulate_command(
     grasp_samples=GRASP_SAMPLES,
     grasp_iris_region_epsilon=GRASP_IRIS_REGION_EPSILON,
     pick_iris_regions_save_path=PICK_IRIS_REGIONS_SAVE_PATH,
-    use_iris_cache_on_first_iter=USE_IRIS_CACHE_ON_FIRST_ITER,
+    use_iris_cache=USE_IRIS_CACHE_ON_FIRST_ITER,
     pick_velocity_limit_factor=PICK_VELOCITY_LIMIT_FACTOR,
     place_velocity_limit_factor=PLACE_VELOCITY_LIMIT_FACTOR,
     meshcat=meshcat,
