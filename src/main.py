@@ -31,12 +31,13 @@ import numpy as np
 
 
 ######### Constants
-DEBUG = False
+VERBOSE = True  # Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
+VERBOSE_OUTPUT_SAVE_DIR = Path("./media/output")
+
 PAUSE_SCRIPT_BETWEEN_COMMANDS = False  # If True, the script freezes in between commands and you click a meshcat button to resume.
 FLUSH_MESHCAT_BETWEEN_COMMANDS = True  # Allow meshcat to "catch up" between commands (good when watching script progress on a browser)
 
 Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
-DEBUG_SAVE_DIR = Path("./media/debug")
 LOG_SAVE_FILE = "main_log.log"
 GRIPPER_OPEN: float = 0.107
 GRIPPER_CLOSE: float = 0
@@ -54,15 +55,15 @@ PLACE_VELOCITY_LIMIT_FACTOR = 0.4  # What proportion of the robot's total speed 
 #########
 
 ##### SETUP ######
-if DEBUG:
-    os.makedirs(DEBUG_SAVE_DIR, exist_ok=True)
+if VERBOSE:
+    os.makedirs(VERBOSE_OUTPUT_SAVE_DIR, exist_ok=True)
 
 # For Mac, add our homebrew folder to the PATH (needed for pydot render diagrams)
 current_path = os.environ["PATH"]
 os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
 
 logger = logging.getLogger(__name__)
-setup_logging(logger, DEBUG_SAVE_DIR / LOG_SAVE_FILE, DEBUG)
+setup_logging(logger, VERBOSE_OUTPUT_SAVE_DIR / LOG_SAVE_FILE, VERBOSE)
 
 ##############################################################################
 #                                  START SCRIPT                              #
@@ -108,9 +109,9 @@ all_wsg_trajs = []
 
 for i, command in enumerate(pick_place_commands):
     debug_folder = (
-        DEBUG_SAVE_DIR / f"command_{i}_{get_file_safe_command_string(command)}"
+        VERBOSE_OUTPUT_SAVE_DIR / f"command_{i}_{get_file_safe_command_string(command)}"
     )
-    if DEBUG:
+    if VERBOSE:
         os.makedirs(debug_folder, exist_ok=True)
     use_iris_cache = i != 0 or USE_IRIS_CACHE_ON_FIRST_ITER
 
@@ -120,8 +121,8 @@ for i, command in enumerate(pick_place_commands):
             grounded_sam_context,
             main_scene,
             iiwa_q_initial=Q_INITIAL,
-            debug=DEBUG,
-            debug_save_dir=debug_folder,
+            verbose=VERBOSE,
+            verbose_save_dir=debug_folder,
             gripper_open_val=GRIPPER_OPEN,
             gripper_close_val=GRIPPER_CLOSE,
             place_z_offset=PLACE_Z_OFFSET,
@@ -156,8 +157,8 @@ full_q_traj = CompositeTrajectory.AlignAndConcatenate(all_q_trajs)
 full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(all_wsg_trajs)
 sim_trajectories(full_q_traj, full_wsg_traj, meshcat)
 
-if DEBUG:
-    final_html_save_path = DEBUG_SAVE_DIR / "full_sim.html"
+if VERBOSE:
+    final_html_save_path = VERBOSE_OUTPUT_SAVE_DIR / "full_sim.html"
     save_meshcat_html(meshcat, final_html_save_path)
 
 end_time = time.perf_counter()

@@ -250,8 +250,8 @@ def execute_and_simulate_command(
     main_scene: SceneInfo,
     *,
     iiwa_q_initial: np.ndarray,
-    debug: bool,
-    debug_save_dir: Path,
+    verbose: bool,
+    verbose_save_dir: Path,
     gripper_open_val: float,
     gripper_close_val: float,
     place_z_offset: float,
@@ -278,8 +278,8 @@ def execute_and_simulate_command(
         main_scene.station,
         main_scene.station_context,
         cameras,
-        debug,
-        debug_save_dir / "camera_rgb_image_plot.png",
+        verbose,
+        verbose_save_dir / "camera_rgb_image_plot.png",
     )
 
     reset_plant_to_q_nominal(main_scene)
@@ -294,12 +294,12 @@ def execute_and_simulate_command(
         images=camera_images,
         text_prompt=target_obj_text_prompt,
     )
-    if debug:
+    if verbose:
         plot_grounded_sam_results(
             cameras,
             camera_images,
             pick_obj_grounded_sam_results,
-            debug_save_dir / "grounded_sam_result_plot_pick_obj.png",
+            verbose_save_dir / "grounded_sam_result_plot_pick_obj.png",
         )
 
     # Masking out Point Clouds
@@ -357,12 +357,12 @@ def execute_and_simulate_command(
         images=camera_images,
         text_prompt=place_text_prompt,
     )
-    if debug:
+    if verbose:
         plot_grounded_sam_results(
             cameras,
             camera_images,
             place_loc_grounded_sam_results,
-            debug_save_dir / "grounded_sam_result_plot_place_loc.png",
+            verbose_save_dir / "grounded_sam_result_plot_place_loc.png",
         )
 
     cam_point_clouds_place: dict[str, PointCloud] = (
@@ -385,14 +385,14 @@ def execute_and_simulate_command(
     visualize_place_location(meshcat, full_goal_pos_place)
     visualize_place_bbox(meshcat, place_loc_bounding_box)
 
-    if debug:
+    if verbose:
         # Quickly save meshcat output with iiwa in grasp configuration
         SetStationConfiguration(
             q_grasp, gripper_open_val, main_scene.plant_context, main_scene.plant
         )
         main_scene.diagram.ForcedPublish(main_scene.context)
 
-        html_save_dir = debug_save_dir / "perception_results_meshcat.html"
+        html_save_dir = verbose_save_dir / "perception_results_meshcat.html"
         save_meshcat_html(meshcat, html_save_dir)
         logger.info(
             "Saved Meshcat Results from Perception Pipeline at '%s'",
@@ -450,18 +450,6 @@ def execute_and_simulate_command(
     # TODO: Use planned prepick trajectory? Doesn't seem useful since it's so basic it can be done naively but idk
     # q_pick_to_prepick_traj = gcs_trajopt_from_start_to_goal(plant_welded, iris_regions["grasp_region"], iris_regions["home_region"], iris_regions["prepick_region"],
     #                                q_grasp, q_prepick, debug=True, debug_station_and_root_context=(station_welded, context_welded))
-
-    # Simulate Motion
-    # Make a new plant
-    if debug:
-        logger.info("Simulating Start to Grasp Trajectory")
-        reset_plant_to_q_nominal(main_scene)
-        builder_sim, station_sim, sim_context = sim_trajectories(
-            q_pick_traj, wsg_pick_traj, meshcat, main_scene
-        )
-        html_save_dir = debug_save_dir / "start_to_grasp_meshcat.html"
-        logger.debug(f"Saving Meshcat output to {html_save_dir}")
-        save_meshcat_html(meshcat, html_save_dir)
 
     logger.info("Building Pick -> Place IRIS Regions")
 
@@ -562,9 +550,11 @@ def execute_and_simulate_command(
     )
     logger.info("Simulation completed successfully!")
 
-    if debug:
+    if verbose:
         logger.info("Saving full simulation of this command's execution:")
-        full_sim_html_save_path = debug_save_dir / "full_pick_to_place_sim_meshcat.html"
+        full_sim_html_save_path = (
+            verbose_save_dir / "full_pick_to_place_sim_meshcat.html"
+        )
 
         save_meshcat_html(meshcat, full_sim_html_save_path)
         logger.debug("HTML Save path: %s", full_sim_html_save_path)
