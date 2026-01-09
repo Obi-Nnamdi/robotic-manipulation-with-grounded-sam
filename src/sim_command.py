@@ -117,6 +117,10 @@ def sim_trajectories(
     if running_as_notebook:
         simulation.set_target_realtime_rate(1.0)
 
+    logger.info(
+        "Simulation target realtime rate: %s", simulation.get_target_realtime_rate()
+    )
+
     context_sim = simulation.get_mutable_context()
 
     if resume_from_scene is not None:
@@ -141,8 +145,11 @@ def sim_trajectories(
         meshcat.StartRecording()
 
     simulation.Initialize()
+    start_time = time.process_time()
     simulation.AdvanceTo(q_traj.end_time())
-    # simulation.AdvanceTo(q_traj.end_time() if running_as_notebook else 0.1)
+    end_time = time.process_time()
+
+    logger.info(f"Simulation completed in {end_time - start_time:.2f}s")
 
     if meshcat:
         meshcat.StopRecording()
