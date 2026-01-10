@@ -37,7 +37,6 @@ from scene_setup import (
 )
 from helpers import (
     clear_meshcat_anim,
-    get_iiwa_q_nominal,
     save_meshcat_html,
     suspend_meshcat,
     get_file_safe_command_string,
@@ -71,7 +70,6 @@ global_constants = GlobalConstants.define_constants(
 
 
 # TODO: Would need to modify a few functions to have this be a config parameter
-Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 
 pick_place_commands = validate_commands(command_data["commands"])
 
@@ -155,7 +153,7 @@ for i, command in enumerate(pick_place_commands):
             command,
             grounded_sam_context,
             main_scene,
-            iiwa_q_initial=Q_INITIAL,
+            iiwa_q_initial=np.array(config.iiwa_q_initial),
             use_iris_cache=use_iris_cache,
             meshcat=meshcat,
             config=command_subconfig,

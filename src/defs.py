@@ -211,8 +211,7 @@ def validate_dataclass(obj) -> bool:
 
         # Init-only arguments
         if isinstance(actual_type, InitVar):
-            # Get rid of the init_var wrapper.
-            # Save args:
+            # Get rid of the init_var wrapper and save it for future use.
             initvar_subtype = actual_type.type
 
             actual_type = typing.get_origin(initvar_subtype) or initvar_subtype

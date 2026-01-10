@@ -8,13 +8,12 @@ from pydrake.all import (
 )
 
 
-from defs import SceneInfo
+from defs import ConstantsConfigInfo, SceneInfo
 from helpers import (
     SetStationConfiguration,
     create_living_room_scene,
     create_welded_living_room_scene,
     get_convex_hull_model_index,
-    get_iiwa_q_nominal,
 )
 import logging
 
@@ -85,11 +84,11 @@ def create_welded_scene(
     )
 
 
-def reset_plant_to_q_nominal(scene: SceneInfo):
+def reset_plant_to_q_nominal(scene: SceneInfo, config: ConstantsConfigInfo):
     """
     Reset robot configuration and force publish the result to meshcat.
     """
-    q_nominal = get_iiwa_q_nominal()
+    q_nominal = config.iiwa_q_initial
     SetStationConfiguration(q_nominal, 0, scene.plant_context, scene.plant)
     scene.diagram.ForcedPublish(scene.context)
     logger.debug(f"Reset Robot Config to {q_nominal}")

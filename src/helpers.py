@@ -45,7 +45,7 @@ from typing import TypeVar
 # Implement logging
 import logging
 
-from defs import PickPlaceCommandType
+from defs import GlobalConstants, PickPlaceCommandType
 
 logger = logging.getLogger(__name__)
 
@@ -78,14 +78,14 @@ def plot_n_by_3_mat(points, newfig=True, num=1, marker="o", **plt_kwargs):
     ax.set_zlabel("Z") # pyright: ignore[reportAttributeAccessIssue]
 
 
-def get_iiwa_q_nominal() -> list[float]:
+def get_global_iiwa_q_nominal() -> list[float]:
     """
     Nominal q joint configuration for the iiwa.
 
     :return: Joint configuration for iiwa in its starting (nominal) configuration, as would be input into a `plant.SetPositions` function.
     :rtype: list[float]
     """
-    return [0, 0.1, 0, -1.2, 0, 1.6, 0]
+    return GlobalConstants().iiwa_q_initial
 
 
 def scale_trimesh_from_center(mesh: trimesh.Trimesh, scale: float):

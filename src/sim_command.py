@@ -280,7 +280,7 @@ def execute_and_simulate_command(
         config._path_verbose_output_save_dir / "camera_rgb_image_plot.png",
     )
 
-    reset_plant_to_q_nominal(main_scene)
+    reset_plant_to_q_nominal(main_scene, config)
 
     # Evaluate Perception Model on Images
     logger.info(
@@ -345,7 +345,7 @@ def execute_and_simulate_command(
 
     # Run Perception Model to find Place location
     # Reset robot configuration
-    reset_plant_to_q_nominal(main_scene)
+    reset_plant_to_q_nominal(main_scene, config)
 
     logger.info(
         "Running Perception Model to find Place location (%s)", place_text_prompt
@@ -405,7 +405,7 @@ def execute_and_simulate_command(
 
     # Reset robot configuration to its nominal one
     logger.info("Building Start -> Pick IRIS Regions")
-    reset_plant_to_q_nominal(main_scene)
+    reset_plant_to_q_nominal(main_scene, config)
 
     # Run GCS Motion Planning to Grasp
     pick_scene_collision_checker = get_pick_collision_checker(
@@ -554,7 +554,7 @@ def execute_and_simulate_command(
 
     # Final Simulation
     logger.info("Simulating Start -> Pick -> Place Trajectory")
-    reset_plant_to_q_nominal(main_scene)
+    reset_plant_to_q_nominal(main_scene, config)
     builder_sim, station_sim, sim_context = sim_trajectories(
         full_q_traj, full_wsg_traj, meshcat, main_scene
     )
