@@ -37,6 +37,7 @@ from scene_setup import (
 )
 from helpers import (
     clear_meshcat_anim,
+    report_on_query_objects,
     save_meshcat_html,
     suspend_meshcat,
     get_file_safe_command_string,
@@ -166,6 +167,8 @@ for i, command in enumerate(pick_place_commands):
     main_scene.plant.SetPositions(main_scene.plant_context, current_sim_positions)
     main_scene.plant.SetVelocities(main_scene.plant_context, current_sim_velocities)
     main_scene.diagram.ForcedPublish(main_scene.context)
+
+    report_on_query_objects(main_scene, config.query_objects)
 
     clear_meshcat_anim(meshcat)
     if config.flush_meshcat_between_commands:

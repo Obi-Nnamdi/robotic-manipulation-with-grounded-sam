@@ -20,6 +20,7 @@ from pydrake.all import (
     RigidBody,
     HPolyhedron,
     Rgba,
+    RollPitchYaw,
 )
 
 from manipulation.station import (
@@ -46,7 +47,7 @@ from typing import Literal, TypeVar
 # Implement logging
 import logging
 
-from defs import GlobalConstants, PickPlaceCommandType
+from defs import GlobalConstants, PickPlaceCommandType, SceneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -719,3 +720,33 @@ def get_dict_value(config: dict, key: str, default: T) -> T:
     assert isinstance(val, type(default))
 
     return val
+
+
+def pretty_print_rpy(rpy: RollPitchYaw):
+    deg2rad = lambda rad: f"{np.rad2deg(rad):.4f}"
+    return f"Roll Pitch Yaw (deg): [{deg2rad(rpy.roll_angle())}, {deg2rad(rpy.pitch_angle())}, {deg2rad(rpy.yaw_angle())}]"
+
+
+def pretty_print_transform(transform: RigidTransform) -> str:
+    return f"""
+    Rotation: {pretty_print_rpy(transform.rotation().ToRollPitchYaw())}
+    Position: {list(transform.translation())}"""
+
+
+def report_on_query_objects(scene: SceneInfo, query_objects: list[str]):
+    logger.info("Reporting on query objects %s", query_objects)
+    for obj_name in query_objects:
+        logger.info("Object %s", obj_name)
+        model_index = scene.plant.GetModelInstanceByName(obj_name)
+
+        positions = scene.plant.GetPositions(scene.plant_context, model_index)
+        logger.info(f"q_obj: {positions}")
+
+        frame_indices = scene.plant.GetFrameIndices(model_index)
+        for frame_idx in frame_indices:
+            frame = scene.plant.get_frame(frame_idx)
+            if frame.is_body_frame():
+                logger.info(f'Frame "{frame.scoped_name()}":')
+                X_WFrame = frame.CalcPoseInWorld(scene.plant_context)
+                logger.info(f"World Transform: {pretty_print_transform(X_WFrame)}")
+        logger.info(f"----------")

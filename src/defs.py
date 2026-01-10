@@ -139,6 +139,7 @@ class ConstantsConfigInfo:
         place_iris_start_region_epsilon: Epsilon value when creating IRIS-NP2 around start region for pick -> place planning
         place_iris_goal_region_epsilon: Epsilon value when creating IRIS-NP2 around goal region for pick -> place planning
         iiwa_q_initial: Initial rebot configuration used in simulation.
+        query_objects: Objects we give "reports" on after every command simulation (position, rotation, etc.). Use model instance names.
     """
     scenario_filename: str = field(
         default="scenarios/living_room_scene_local_paths.yaml"
@@ -179,6 +180,8 @@ class ConstantsConfigInfo:
     iiwa_q_initial: list[Number] = field(
         default_factory=lambda: [0, 0.1, 0, -1.2, 0, 1.6, 0]
     )
+
+    query_objects: list[str] = field(default_factory=lambda: [])
 
     # TODO: "Resume_From" positions/velocities property to break up simulations?
     # TODO: Set cameras we're using?
