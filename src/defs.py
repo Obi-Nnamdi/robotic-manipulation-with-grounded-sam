@@ -5,7 +5,7 @@ import typing
 import types
 from typing import NamedTuple, Tuple, Union
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, InitVar, fields
 
 from pathlib import Path
 
@@ -40,19 +40,40 @@ class GlobalConstants:
     """
 
     # Fields:
-    q_initial_arr: list[Number] = field(
-        default_factory=lambda: [0, 0.1, 0, -1.2, 0, 1.6, 0]
-    )
-    scenario_filename: str = field(
-        default="scenarios/living_room_scene_local_paths.yaml"
-    )
+    iiwa_q_initial: list[Number] = field(init=False)
+    scenario_filename: str = field(init=False)
 
     _instance = None  # stores singleton
 
-    # Singleton instance
-    def __new__(cls):
+    @staticmethod
+    def define_constants(**kwargs):
+        """
+        Self-created init function in order to allow for easy variable retrieval just calling the regular init method.
+        Throws an error if it's already been called once.
+        """
+        # Create our instance
+        instance = GlobalConstants.__new__(GlobalConstants, kwargs=kwargs)
+
+        all_fields = fields(GlobalConstants)
+        for field in all_fields:
+            object.__setattr__(
+                instance,
+                field.name,
+                kwargs[field.name],  # not supporting default vals
+            )
+
+        return instance
+
+    # Functionality for creating a single instance that is then shared continually.
+    def __new__(cls, **kwargs):
         if cls._instance is None:
             cls._instance = super(GlobalConstants, cls).__new__(cls)
+
+        elif len(kwargs) != 0:
+            # We've already created an instance / run define_constants() already.
+            # (also causes errors when trying to init with arguments which is good)
+            raise ValueError("Global Constants have already been defined.")
+
         return cls._instance
 
     def __post_init__(self):
@@ -66,6 +87,7 @@ class ConstantsConfigInfo:
     Information for Configuring our Main Pick-Place Script.
 
     Attributes:
+        scenario_filename: Filepath to the scenario file to be simulated with.
         verbose: Enable more detailed output written to a folder on disk specified by `verbose_output_save_dir`.
           Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
         verbose_output_save_dir: When using a relative path, defined from /src working directory.
@@ -84,7 +106,11 @@ class ConstantsConfigInfo:
         place_iris_home_region_epsilon: Epsilon value when creating IRIS-NP2 around home (prepick) region for pick -> place planning
         place_iris_start_region_epsilon: Epsilon value when creating IRIS-NP2 around start region for pick -> place planning
         place_iris_goal_region_epsilon: Epsilon value when creating IRIS-NP2 around goal region for pick -> place planning
+        iiwa_q_initial: Initial rebot configuration used in simulation.
     """
+    scenario_filename: str = field(
+        default="scenarios/living_room_scene_local_paths.yaml"
+    )
 
     verbose: bool = field(default=False)
 
@@ -115,11 +141,13 @@ class ConstantsConfigInfo:
     place_iris_start_region_epsilon: float = field(default=0.05)
     place_iris_goal_region_epsilon: float = field(default=0.05)
 
-    # TODO: Set Scenario file? (would have to change how I parse pretty wildly since I have hacks around it) - maybe set a global variable in the defs file? Idk.
-    # E.g. use a singleton or something like this? https://www.index.dev/blog/how-to-set-global-variables-python
+    iiwa_q_initial: list[Number] = field(
+        default_factory=lambda: [0, 0.1, 0, -1.2, 0, 1.6, 0]
+    )
+
+    # TODO: "Resume_From" positions/velocities property to break up simulations?
     # TODO: Set cameras we're using?
     # TODO: GroundedSAM models?
-    # TODO: q_initial?
     # TODO: Seed Property?
 
     @property

@@ -2,6 +2,7 @@
 
 #### COMMAND LINE PARSING (done early to avoid slow imports)
 import argparse
+import shutil
 
 # Get config file
 parser = argparse.ArgumentParser()
@@ -26,7 +27,7 @@ from pydrake.all import StartMeshcat, Meshcat, CompositeTrajectory
 
 import logging
 
-from defs import ConstantsConfigInfo, validate_commands
+from defs import ConstantsConfigInfo, GlobalConstants, validate_commands
 from sim_command import execute_and_simulate_command, sim_trajectories
 from script_setup import setup_logging
 
@@ -60,8 +61,12 @@ with open(args.command_file) as f:
     command_data = yaml.safe_load(f)
 
 
-# Direct dictionary restructuring, relies on yaml and dataclass fields matching exactly.
+# Use direct dictionary destructuring to import constants. Relies on yaml and dataclass fields matching exactly.
 config = ConstantsConfigInfo(**config_data["constants"])
+# Define our gloabl constants once.
+global_constants = GlobalConstants.define_constants(
+    iiwa_q_initial=config.iiwa_q_initial, scenario_filename=config.scenario_filename
+)
 # TODO: Would need to modify a few functions to have this be a config parameter
 Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 
@@ -70,6 +75,13 @@ pick_place_commands = validate_commands(command_data["commands"])
 ##### SETUP ######
 if config.verbose:
     os.makedirs(config._path_verbose_output_save_dir, exist_ok=True)
+    # Save our config and command files out for later documentation
+    shutil.copy(
+        args.config_file, config._path_verbose_output_save_dir / "config_file.yaml"
+    )
+    shutil.copy(
+        args.command_file, config._path_verbose_output_save_dir / "command_file.yaml"
+    )
 
 # For Mac, add our homebrew folder to the PATH (needed for pydot render diagrams)
 current_path = os.environ["PATH"]

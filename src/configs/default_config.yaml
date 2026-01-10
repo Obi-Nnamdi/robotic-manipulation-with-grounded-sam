@@ -1,4 +1,6 @@
 constants:
+  scenario_filename: "scenarios/living_room_scene_local_paths.yaml"
+
   # NOTE: When making your own config files, not every value has to be specified. Default values (listed here) get filled in automatically.
 
   verbose: False  # Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
@@ -25,3 +27,5 @@ constants:
   place_iris_home_region_epsilon: 0.01
   place_iris_start_region_epsilon: 0.05
   place_iris_goal_region_epsilon: 0.05
+
+  iiwa_q_initial: [0, 0.1, 0, -1.2, 0, 1.6, 0]
