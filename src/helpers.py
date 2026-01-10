@@ -302,8 +302,8 @@ def create_living_room_scene(
 
     convex_hull_sdf lets you specify a path to an sdf asset that contains the pick_model convex hull.
     """
-    # scenario_filename="scenarios/living_room_scene.yaml"
-    scenario_filename = "scenarios/living_room_scene_local_paths.yaml"
+    # Find scenario name from our globals.
+    scenario_filename = GlobalConstants().scenario_filename
 
     with open(scenario_filename, "r") as f:
         scenario_data = f.read()
