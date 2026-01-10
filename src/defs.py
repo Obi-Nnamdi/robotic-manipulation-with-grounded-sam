@@ -49,7 +49,7 @@ class GlobalConstants:
     _populate_defaults_instead_of_failing = False
     default_vals: InitVar[dict[str, Any]] = {
         "iiwa_q_initial": [0, 0.1, 0, -1.2, 0, 1.6, 0],
-        "scenario_filename": "scenarios/living_room_scene_local_paths.yaml",
+        "scenario_filename": "scenarios/living_room_scene_relative_paths.yaml",
     }
 
     _instance = None  # stores singleton
