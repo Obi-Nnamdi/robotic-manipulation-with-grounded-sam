@@ -16,6 +16,7 @@ constants:
 
   grasp_samples: 500  # Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
   grasp_iris_region_epsilon: 0.001  # value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
+  grasp_iris_region_max_iters: 1
 
   pick_iris_regions_save_path: "./media/iris_regions_to_grasp.yaml"
   use_iris_cache_on_first_iter: False  # Uses the IRIS cache from other runs to speed up the first command of this one.

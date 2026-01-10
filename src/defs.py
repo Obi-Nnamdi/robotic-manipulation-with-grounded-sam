@@ -119,6 +119,7 @@ class ConstantsConfigInfo:
         place_z_offset: How far (in meters) we put our gripper above the identified place location's bounding box.
         grasp_samples: Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
         grasp_iris_region_epsilon: Value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
+        grasp_iris_region_max_iters: Number of iterations for generating grasp IRIS region.
         pick_iris_regions_save_path: Determines where we save our IRIS region cache when doing initial -> pick planning.
         use_iris_cache_on_first_iter: Uses the IRIS cache from other runs to speed up the first command of this one.
         pick_velocity_limit_factor: What proportion of the robot's total speed we're allowed to go when picking up our object.
@@ -147,6 +148,7 @@ class ConstantsConfigInfo:
 
     grasp_samples: int = field(default=500)
     grasp_iris_region_epsilon: float = field(default=0.001)
+    grasp_iris_region_max_iters: int = field(default=1)
 
     pick_iris_regions_save_path: str = field(
         default="./media/iris_regions_to_grasp.yaml"

@@ -669,7 +669,7 @@ def generate_start_to_pick_iris_regions(
         logger.info("Running Grasp Region IRIS")
         pick_grasp_common_options = create_default_common_iris_options_template(
             containment_point=q_grasp,
-            iter_limit=1,
+            iter_limit=config.grasp_iris_region_max_iters,
             delta=0.01,
             cspace_margin=0.03,
             epsilon=config.grasp_iris_region_epsilon,
