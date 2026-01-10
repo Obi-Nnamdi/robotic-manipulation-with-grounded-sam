@@ -3,7 +3,7 @@ from pydrake.all import Context, Diagram, DiagramBuilder, MultibodyPlant, RobotD
 
 import typing
 import types
-from typing import NamedTuple, Tuple
+from typing import NamedTuple, Tuple, Union
 
 from dataclasses import dataclass, field
 
@@ -30,6 +30,34 @@ class SceneInfo(NamedTuple):
 
 # Structure: (pick command, place command)
 PickPlaceCommandType = Tuple[str, str]
+Number = Union[float, int]
+
+
+@dataclass(frozen=True)
+class GlobalConstants:
+    """
+    Defines higher-level global constants that are reused constantly throughout script execution.
+    """
+
+    # Fields:
+    q_initial_arr: list[Number] = field(
+        default_factory=lambda: [0, 0.1, 0, -1.2, 0, 1.6, 0]
+    )
+    scenario_filename: str = field(
+        default="scenarios/living_room_scene_local_paths.yaml"
+    )
+
+    _instance = None  # stores singleton
+
+    # Singleton instance
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super(GlobalConstants, cls).__new__(cls)
+        return cls._instance
+
+    def __post_init__(self):
+        if not validate_dataclass(self):
+            raise ValueError("Wrong Types.")
 
 
 @dataclass(frozen=True)
@@ -67,9 +95,9 @@ class ConstantsConfigInfo:
     pause_script_between_commands: bool = field(default=False)
     flush_meshcat_between_commands: bool = field(default=True)
 
-    gripper_open: float | int = field(default=0.107)
-    gripper_close: float | int = field(default=0)
-    place_z_offset: float | int = field(default=0.2)
+    gripper_open: Number = field(default=0.107)
+    gripper_close: Number = field(default=0)
+    place_z_offset: Number = field(default=0.2)
 
     grasp_samples: int = field(default=500)
     grasp_iris_region_epsilon: float = field(default=0.001)
@@ -80,8 +108,8 @@ class ConstantsConfigInfo:
     use_iris_cache_on_first_iter: bool = field(default=False)
 
     # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
-    pick_velocity_limit_factor: float | int = field(default=0.4)
-    place_velocity_limit_factor: float | int = field(default=0.4)
+    pick_velocity_limit_factor: Number = field(default=0.4)
+    place_velocity_limit_factor: Number = field(default=0.4)
 
     place_iris_home_region_epsilon: float = field(default=0.01)
     place_iris_start_region_epsilon: float = field(default=0.05)
@@ -102,30 +130,8 @@ class ConstantsConfigInfo:
     def _path_pick_iris_regions_save_path(self) -> Path:
         return Path(self.pick_iris_regions_save_path)
 
-    def validate(self) -> bool:
-        """
-        Ensures this dataclass has the correct types based on its specification.
-        Supports basic types and unions.
-        """
-        ret = True
-        # Based off https://stackoverflow.com/a/50622643
-        for field_name, field_def in self.__dataclass_fields__.items():
-            actual_type = typing.get_origin(field_def.type) or field_def.type
-            if isinstance(field_def.type, types.UnionType):
-                # case of typing.Union[…] or typing.ClassVar[…]
-                actual_type = field_def.type.__args__
-
-            actual_value = getattr(self, field_name)
-            if actual_value is not None and not isinstance(actual_value, actual_type):
-                logger.error(
-                    f"\t{field_name}: '{type(actual_value)}' instead of '{field_def.type}'"
-                )
-                ret = False
-
-        return ret
-
     def __post_init__(self):
-        if not self.validate():
+        if not validate_dataclass(self):
             raise ValueError("Wrong Types.")
 
 
@@ -139,3 +145,38 @@ def validate_commands(command_list: list) -> list[PickPlaceCommandType]:
         pick_place_commands.append(tuple(command))
 
     return pick_place_commands
+
+
+def validate_dataclass(obj) -> bool:
+    """
+    Ensures this dataclass has the correct types based on its specification.
+    Supports basic types and unions.
+    """
+    logger.debug("Validating Object")
+    ret = True
+    # Based off https://stackoverflow.com/a/50622643
+    for field_name, field_def in obj.__dataclass_fields__.items():
+        logger.debug(f"{field_name = }, {field_def = }")
+        actual_type = typing.get_origin(field_def.type) or field_def.type
+        if isinstance(field_def.type, types.UnionType) or actual_type == typing.Union:
+            # Handles both unions typed with pipe (|) and type defined unions (Number)
+            actual_type = field_def.type.__args__
+
+        logger.debug(f"{actual_type = }")
+        actual_value = getattr(obj, field_name)
+        if actual_value is not None and not isinstance(actual_value, actual_type):
+            logger.error(
+                f"\t{field_name}: '{type(actual_value)}' instead of '{field_def.type}'"
+            )
+            ret = False
+
+        if actual_type == list:
+            sub_type = field_def.type.__args__
+            for sub_val in actual_value:
+                if not isinstance(sub_val, sub_type):
+                    logger.error(
+                        f"\t{field_name}: {sub_val} (type {type(sub_val)}) is not one of {sub_type}."
+                    )
+                    ret = False
+
+    return ret
