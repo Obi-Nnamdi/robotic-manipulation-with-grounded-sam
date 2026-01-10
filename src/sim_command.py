@@ -451,7 +451,7 @@ def execute_and_simulate_command(
         pick_iris_regions["grasp_region"],
         iiwa_q_initial,
         q_grasp,
-        debug=True,
+        config,
         debug_station_and_root_context=(welded_scene.station, welded_scene.context),
         velocity_limit_factor=config.pick_velocity_limit_factor,
     )
@@ -528,7 +528,7 @@ def execute_and_simulate_command(
         place_iris_regions["goal_region"],
         q_prepick,
         q_goal,
-        debug=True,
+        config,
         debug_station_and_root_context=(
             convex_hull_welded_gripper_scene.station,
             convex_hull_welded_gripper_scene.context,

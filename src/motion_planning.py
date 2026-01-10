@@ -44,6 +44,8 @@ from helpers import (
     get_iiwa_model_instance_index,
 )
 
+from pathlib import Path
+
 from pydrake.planning import GcsTrajectoryOptimization
 
 import logging
@@ -487,7 +489,7 @@ def gcs_trajopt_from_start_to_goal(
     goal_region: HPolyhedron,
     q_start: np.ndarray,
     q_goal: np.ndarray,
-    debug: bool = False,
+    config: ConstantsConfigInfo,
     debug_station_and_root_context: tuple[RobotDiagram, Context] | None = None,
     velocity_limit_factor=0.4,
     acceleration_limit_factor=1.0,
@@ -543,8 +545,15 @@ def gcs_trajopt_from_start_to_goal(
         derivative_order=2,
     )
 
-    if debug and running_as_notebook:
-        show_gcs_graph(gcs.graph_of_convex_sets())
+    if config.verbose:
+        if running_as_notebook:
+            show_gcs_graph(gcs.graph_of_convex_sets())
+        else:
+            save_gcs_graph(
+                gcs.graph_of_convex_sets(),
+                # TODO: Collisions between gcs graphs for pick and placing (not a large concern idm)
+                config._path_verbose_output_save_dir / "gcs_result_path.png",
+            )
 
     # Standard options from PSET (not affecting performance much)
     options = GraphOfConvexSetsOptions()
@@ -578,6 +587,16 @@ def show_gcs_graph(graph_of_convex_sets: GraphOfConvexSets) -> None:
             ].create_svg()  # pyright: ignore[reportAttributeAccessIssue]
         )
     )
+
+
+def save_gcs_graph(graph_of_convex_sets: GraphOfConvexSets, png_path: Path) -> None:
+    pydot.graph_from_dot_data(
+        graph_of_convex_sets.GetGraphvizString()
+    )[  # pyright: ignore[reportOptionalSubscript]
+        0
+    ].write_png(  # type: ignore
+        str(png_path)
+    )  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def find_q_goal(
