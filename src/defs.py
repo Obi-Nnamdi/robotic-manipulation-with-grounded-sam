@@ -5,7 +5,7 @@ import typing
 import types
 from typing import NamedTuple, Tuple, Union, Any, get_args
 
-from dataclasses import dataclass, field, InitVar, fields
+from dataclasses import dataclass, field, InitVar, fields, Field
 
 from pathlib import Path
 
@@ -33,72 +33,83 @@ PickPlaceCommandType = Tuple[str, str]
 Number = Union[float, int]
 
 
-@dataclass(frozen=True)
-class GlobalConstants:
+def validate_commands(command_list: list) -> list[PickPlaceCommandType]:
+    pick_place_commands: list[PickPlaceCommandType] = []
+    for command in command_list:
+        assert len(command) == 2
+        assert isinstance(command[0], str)
+        assert isinstance(command[1], str)
+
+        pick_place_commands.append(tuple(command))
+
+    return pick_place_commands
+
+
+def validate_dataclass(obj) -> bool:
     """
-    Defines higher-level global constants that are reused constantly throughout script execution.
+    Ensures this dataclass has the correct types based on its specification.
+    Supports basic types and unions.
     """
+    logger.debug("Validating Object")
+    ret = True
+    # Based off https://stackoverflow.com/a/50622643
+    for field_name, field_def in obj.__dataclass_fields__.items():
+        logger.debug(f"{field_name = }, {field_def = }")
 
-    # Fields:
-    iiwa_q_initial: list[Number] = field(init=False)
-    scenario_filename: str = field(init=False)
+        # Unsubscript the type if possible (list[str] -> list), etc.
+        actual_type = typing.get_origin(field_def.type) or field_def.type
 
-    # NOTE: Exists only because there is a possibility for functions depending on this to
-    # run without constants ever being defined. In that case, it might be best for the functions
-    # to still work instead of constantly returning errors.
-    _populate_defaults_instead_of_failing = False
-    default_vals: InitVar[dict[str, Any]] = {
-        "iiwa_q_initial": [0, 0.1, 0, -1.2, 0, 1.6, 0],
-        "scenario_filename": "scenarios/living_room_scene_relative_paths.yaml",
-    }
+        # Init-only arguments
+        if isinstance(actual_type, InitVar):
+            # Get rid of the init_var wrapper and save it for future use.
+            initvar_subtype = actual_type.type
 
-    _instance = None  # stores singleton
+            actual_type = typing.get_origin(initvar_subtype) or initvar_subtype
 
-    @staticmethod
-    def define_constants(**kwargs):
-        """
-        Self-created init function in order to allow for easy variable retrieval just calling the regular init method.
-        Throws an error if it's already been called once.
-        """
-        # Create our instance
-        instance = GlobalConstants.__new__(GlobalConstants, kwargs=kwargs)
+        if isinstance(field_def.type, (types.UnionType)) or actual_type == typing.Union:
+            # Handles both unions typed with pipe (|) and type defined unions (Number)
+            actual_type = get_args(field_def.type)
 
-        all_fields = fields(GlobalConstants)
-        for field in all_fields:
-            object.__setattr__(
-                instance,
-                field.name,
-                kwargs[field.name],  # not supporting default vals
+        actual_value = getattr(obj, field_name)
+        logger.debug(f"{actual_type = }, {actual_value = }")
+        if actual_value is not None and not isinstance(actual_value, actual_type):
+            logger.error(
+                f"\t{field_name}: '{type(actual_value)}' instead of '{field_def.type}'"
+            )
+            ret = False
+
+        if actual_type == list:
+            # TODO: Warning suppressed for now but should honestly be fixed by refactoring function.
+            list_types = get_args(field_def.type) or get_args(
+                initvar_subtype  # pyright: ignore[reportPossiblyUnboundVariable]
+            )
+            for sub_val in actual_value:
+                if not isinstance(sub_val, list_types):
+                    logger.error(
+                        f"\t{field_name}: {sub_val} (type {type(sub_val)}) is not one of {list_types}."
+                    )
+                    ret = False
+
+        if actual_type == dict:
+            # TODO: getting the dict args this way only works because of how we're doing InitVar processing,
+            # very hacky and this should be a longer recursive function at some point.
+            dict_args = get_args(field_def.type) or get_args(
+                initvar_subtype  # pyright: ignore[reportPossiblyUnboundVariable]
             )
 
-        if not validate_dataclass(instance):
-            raise ValueError("Wrong Types.")
+            # TODO: Handle dict validation (would want to do recurision with type parsing.)
+            logger.debug(
+                f"Dict validation (args: {get_args(dict_args)}) is not supported."
+            )
 
-        return instance
+    return ret
 
-    # Functionality for creating a single instance that is then shared continually.
-    def __new__(cls, **kwargs):
-        if cls._instance is None:
-            cls._instance = super(GlobalConstants, cls).__new__(cls)
 
-        elif len(kwargs) != 0:
-            # We've already created an instance / run define_constants() already.
-            # (also causes errors when trying to run regular init with arguments which is good)
-            raise ValueError("Global Constants have already been defined.")
-
-        return cls._instance
-
-    def __post_init__(self, defaults):
-        # Populate defaults for fields that don't have them.
-        # TODO: Could be made faster with a flag or something to prevent this from running constantly after every init.
-        for field in fields(self):
-            if not hasattr(self, field.name):
-                if GlobalConstants._populate_defaults_instead_of_failing:
-                    object.__setattr__(self, field.name, defaults[field.name])
-                else:
-                    raise AttributeError(
-                        f"Attribute {field.name} doesn't exist. Try calling define_constants() first."
-                    )
+def get_default_val(field: Field) -> Any:
+    if callable(field.default_factory):
+        return field.default_factory()
+    else:
+        return field.default
 
 
 @dataclass(frozen=True)
@@ -185,73 +196,75 @@ class ConstantsConfigInfo:
             raise ValueError("Wrong Types.")
 
 
-def validate_commands(command_list: list) -> list[PickPlaceCommandType]:
-    pick_place_commands: list[PickPlaceCommandType] = []
-    for command in command_list:
-        assert len(command) == 2
-        assert isinstance(command[0], str)
-        assert isinstance(command[1], str)
-
-        pick_place_commands.append(tuple(command))
-
-    return pick_place_commands
-
-
-def validate_dataclass(obj) -> bool:
+@dataclass(frozen=True)
+class GlobalConstants:
     """
-    Ensures this dataclass has the correct types based on its specification.
-    Supports basic types and unions.
+    Defines higher-level global constants that are reused constantly throughout script execution.
     """
-    logger.debug("Validating Object")
-    ret = True
-    # Based off https://stackoverflow.com/a/50622643
-    for field_name, field_def in obj.__dataclass_fields__.items():
-        logger.debug(f"{field_name = }, {field_def = }")
 
-        # Unsubscript the type if possible (list[str] -> list), etc.
-        actual_type = typing.get_origin(field_def.type) or field_def.type
+    # Fields:
+    iiwa_q_initial: list[Number] = field(init=False)
+    scenario_filename: str = field(init=False)
+    gripper_open: float = field(init=False)
 
-        # Init-only arguments
-        if isinstance(actual_type, InitVar):
-            # Get rid of the init_var wrapper and save it for future use.
-            initvar_subtype = actual_type.type
+    # NOTE: Exists only because there is a possibility for functions depending on this to
+    # run without constants ever being defined. In that case, it might be best for the functions
+    # to still work instead of constantly returning errors.
+    _populate_defaults_instead_of_failing = False
+    default_vals: InitVar[dict[str, Any]] = {
+        field.name: get_default_val(field) for field in fields(ConstantsConfigInfo)
+    }
 
-            actual_type = typing.get_origin(initvar_subtype) or initvar_subtype
+    _instance = None  # stores singleton
 
-        if isinstance(field_def.type, (types.UnionType)) or actual_type == typing.Union:
-            # Handles both unions typed with pipe (|) and type defined unions (Number)
-            actual_type = get_args(field_def.type)
+    @staticmethod
+    def define_constants(**kwargs):
+        """
+        Self-created init function in order to allow for easy variable retrieval just calling the regular init method.
+        Throws an error if it's already been called once.
+        """
+        # Create our instance
+        instance = GlobalConstants.__new__(GlobalConstants, kwargs=kwargs)
 
-        actual_value = getattr(obj, field_name)
-        logger.debug(f"{actual_type = }, {actual_value = }")
-        if actual_value is not None and not isinstance(actual_value, actual_type):
-            logger.error(
-                f"\t{field_name}: '{type(actual_value)}' instead of '{field_def.type}'"
+        all_fields = fields(GlobalConstants)
+        for field in all_fields:
+            default_val = GlobalConstants.default_vals[field.name]  # type: ignore
+            field_val = (
+                kwargs.get(field.name, default_val)
+                if GlobalConstants._populate_defaults_instead_of_failing
+                else kwargs[field.name]
             )
-            ret = False
-
-        if actual_type == list:
-            # TODO: Warning suppressed for now but should honestly be fixed by refactoring function.
-            list_types = get_args(field_def.type) or get_args(
-                initvar_subtype  # pyright: ignore[reportPossiblyUnboundVariable]
+            object.__setattr__(
+                instance,
+                field.name,
+                field_val,  # not supporting default vals
             )
-            for sub_val in actual_value:
-                if not isinstance(sub_val, list_types):
-                    logger.error(
-                        f"\t{field_name}: {sub_val} (type {type(sub_val)}) is not one of {list_types}."
+
+        if not validate_dataclass(instance):
+            raise ValueError("Wrong Types.")
+
+        return instance
+
+    # Functionality for creating a single instance that is then shared continually.
+    def __new__(cls, **kwargs):
+        if cls._instance is None:
+            cls._instance = super(GlobalConstants, cls).__new__(cls)
+
+        elif len(kwargs) != 0:
+            # We've already created an instance / run define_constants() already.
+            # (also causes errors when trying to run regular init with arguments which is good)
+            raise ValueError("Global Constants have already been defined.")
+
+        return cls._instance
+
+    def __post_init__(self, defaults):
+        # Populate defaults for fields that don't have them.
+        # TODO: Could be made faster with a flag or something to prevent this from running constantly after every init.
+        for field in fields(self):
+            if not hasattr(self, field.name):
+                if GlobalConstants._populate_defaults_instead_of_failing:
+                    object.__setattr__(self, field.name, defaults[field.name])
+                else:
+                    raise AttributeError(
+                        f"Attribute {field.name} doesn't exist. Try calling define_constants() first."
                     )
-                    ret = False
-
-        if actual_type == dict:
-            # TODO: getting the dict args this way only works because of how we're doing InitVar processing,
-            # very hacky and this should be a longer recursive function at some point.
-            dict_args = get_args(field_def.type) or get_args(
-                initvar_subtype  # pyright: ignore[reportPossiblyUnboundVariable]
-            )
-
-            # TODO: Handle dict validation (would want to do recurision with type parsing.)
-            logger.debug(
-                f"Dict validation (args: {get_args(dict_args)}) is not supported."
-            )
-
-    return ret

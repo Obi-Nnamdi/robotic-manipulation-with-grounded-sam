@@ -63,13 +63,8 @@ with open(args.command_file) as f:
 # Use direct dictionary destructuring to import constants. Relies on yaml and dataclass fields matching exactly.
 config = ConstantsConfigInfo(**config_data["constants"])
 
-# Define our global constants.
-global_constants = GlobalConstants.define_constants(
-    iiwa_q_initial=config.iiwa_q_initial, scenario_filename=config.scenario_filename
-)
-
-
-# TODO: Would need to modify a few functions to have this be a config parameter
+# Define our global constants based on our config.
+global_constants = GlobalConstants.define_constants(**dataclasses.asdict(config))
 
 pick_place_commands = validate_commands(command_data["commands"])
 
