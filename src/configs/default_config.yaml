@@ -1,5 +1,5 @@
 constants:
-  scenario_filename: "scenarios/living_room_scene_local_paths.yaml"
+  scenario_filename: "scenarios/living_room_scene_relative_paths.yaml"
 
   # NOTE: When making your own config files, not every value has to be specified. Default values (listed here) get filled in automatically.
 

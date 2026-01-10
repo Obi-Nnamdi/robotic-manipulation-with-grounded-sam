@@ -38,8 +38,9 @@ from manipulation.scenarios import AddWsg
 import numpy as np
 import trimesh
 import os
+import re
 
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 
 # Implement logging
@@ -293,6 +294,7 @@ def create_living_room_scene(
     weld_gripper: bool = False,
     copy_state_from_plant_and_context: tuple[MultibodyPlant, Context] | None = None,
     convex_hull_sdf: Path | None = None,
+    convert_to_absolute_paths=True,
 ) -> tuple[DiagramBuilder, RobotDiagram]:
     """
     Living Room Scene with Point Clouds, meshcat, and outputs.
@@ -307,6 +309,8 @@ def create_living_room_scene(
 
     with open(scenario_filename, "r") as f:
         scenario_data = f.read()
+        if convert_to_absolute_paths:
+            scenario_data = convert_yaml_file_paths(scenario_data, "absolute")
         # If we're not welding the gripper, add a schunk wsg controller to our scenario data.
         # TODO: Hacky solution
         if not weld_gripper:
@@ -644,9 +648,69 @@ def get_file_safe_command_string(command: PickPlaceCommandType):
 
     return f"pick_{pick_string}_place_{place_string}"
 
+
+def convert_yaml_file_paths(
+    yaml_data: str, convert_to: Literal["relative", "absolute"] = "absolute"
+):
+    """
+    Any file specified using a "file://" URI is picked up and converted to either its absolute or relative representation.
+    Relative paths are deteremined from the current working directory (/src/).
+    """
+    logger.debug(f"Converting yaml data to {convert_to} paths.")
+    # Regex Debug: https://regex101.com/r/3OyZtt/1
+    find_file_URIs_regex = r"file://([/\.\w -]+)"
+    matches = re.finditer(find_file_URIs_regex, yaml_data, re.MULTILINE)
+    split_yaml = re.split(find_file_URIs_regex, yaml_data)
+
+    for matchNum, match in enumerate(matches, start=1):
+        logger.debug(
+            "Match {matchNum} was found at {start}-{end}: {match}".format(
+                matchNum=matchNum,
+                start=match.start(),
+                end=match.end(),
+                match=match.group(),
+            )
+        )
+        groupNum = match.lastindex  # 1 capturing group in the regex
+        assert groupNum is not None
+
+        parsed_path = match.group(groupNum)
+        logger.debug(
+            "Group {groupNum} found at {start}-{end}: {group}".format(
+                groupNum=groupNum,
+                start=match.start(groupNum),
+                end=match.end(groupNum),
+                group=parsed_path,
+            )
+        )
+
+        uri_path = Path(parsed_path)
+        if not uri_path.is_absolute():
+            uri_path = Path.cwd() / uri_path
+
+        logger.debug(f"Path URI evaluates to {uri_path.absolute()}")
+
+        if convert_to == "absolute":
+            converted_path = uri_path.absolute()
+        elif convert_to == "relative":
+            converted_path = uri_path.relative_to(Path.cwd())
+        else:
+            raise (ValueError("Invalid Conversion Type"))
+
+        # We know the index of this match in the split array because of it's structure:
+        # [pre_match1, match1, pre_match2, match2, ...]
+        split_arr_index = matchNum * 2 - groupNum
+        logger.debug(
+            f'Replacing "{split_yaml[split_arr_index]}" with "{converted_path}"'
+        )
+
+        # Replace file text in yaml with converted Path.
+        split_yaml[split_arr_index] = "file://" + str(converted_path)
+
+    return "".join(split_yaml)
+
+
 T = TypeVar("T")
-
-
 def get_dict_value(config: dict, key: str, default: T) -> T:
     """
     Runtime type checking for dictionary retrieval with a default value.
