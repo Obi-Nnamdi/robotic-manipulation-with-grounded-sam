@@ -15,6 +15,7 @@ constants:
   place_z_offset:  0.2  # How far above (in meters) we place our target object on the place loc top bounding box
 
   grasp_samples: 500  # Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
+  grasp_ik_pos_tol: 0
   grasp_iris_region_epsilon: 0.001  # value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
   grasp_iris_region_max_iters: 1
 
