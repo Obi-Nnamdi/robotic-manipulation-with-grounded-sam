@@ -7,6 +7,7 @@ from pydrake.all import (
 import trimesh
 from matplotlib import pyplot as plt
 import numpy as np
+from defs import GlobalConstants
 from motion_planning import solve_IK
 from helpers import get_gripper_frame_from_plant, plot_n_by_3_mat
 from typing import Tuple, List, Literal
@@ -159,7 +160,7 @@ def check_collision_free(
         gripper_frame,
         q_initial,
         theta_bound=0.01 * np.pi,
-        pos_tol=0,
+        pos_tol=GlobalConstants().grasp_ik_pos_tol,
         max_iters=max_iters,  # Limit max iters to solve quickly
         verbose=False,
         mode=mode,

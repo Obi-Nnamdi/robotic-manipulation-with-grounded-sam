@@ -158,6 +158,8 @@ class ConstantsConfigInfo:
     place_z_offset: Number = field(default=0.2)
 
     grasp_samples: int = field(default=500)
+    grasp_ik_pos_tol: Number = field(default=0)
+
     grasp_iris_region_epsilon: float = field(default=0.001)
     grasp_iris_region_max_iters: int = field(default=1)
 
@@ -206,6 +208,7 @@ class GlobalConstants:
     iiwa_q_initial: list[Number] = field(init=False)
     scenario_filename: str = field(init=False)
     gripper_open: float = field(init=False)
+    grasp_ik_pos_tol: Number = field(init=False)
 
     # NOTE: Exists only because there is a possibility for functions depending on this to
     # run without constants ever being defined. In that case, it might be best for the functions
