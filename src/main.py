@@ -63,10 +63,13 @@ with open(args.command_file) as f:
 
 # Use direct dictionary destructuring to import constants. Relies on yaml and dataclass fields matching exactly.
 config = ConstantsConfigInfo(**config_data["constants"])
-# Define our gloabl constants once.
+
+# Define our global constants.
 global_constants = GlobalConstants.define_constants(
     iiwa_q_initial=config.iiwa_q_initial, scenario_filename=config.scenario_filename
 )
+
+
 # TODO: Would need to modify a few functions to have this be a config parameter
 Q_INITIAL = np.array(get_iiwa_q_nominal())  # Initial Q configuration of iiwa.
 

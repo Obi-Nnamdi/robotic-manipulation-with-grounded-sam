@@ -3,7 +3,7 @@ from pydrake.all import Context, Diagram, DiagramBuilder, MultibodyPlant, RobotD
 
 import typing
 import types
-from typing import NamedTuple, Tuple, Union
+from typing import NamedTuple, Tuple, Union, Any, get_args
 
 from dataclasses import dataclass, field, InitVar, fields
 
@@ -43,6 +43,15 @@ class GlobalConstants:
     iiwa_q_initial: list[Number] = field(init=False)
     scenario_filename: str = field(init=False)
 
+    # NOTE: Exists only because there is a possibility for functions depending on this to
+    # run without constants ever being defined. In that case, it might be best for the functions
+    # to still work instead of constantly returning errors.
+    _populate_defaults_instead_of_failing = False
+    default_vals: InitVar[dict[str, Any]] = {
+        "iiwa_q_initial": [0, 0.1, 0, -1.2, 0, 1.6, 0],
+        "scenario_filename": "scenarios/living_room_scene_local_paths.yaml",
+    }
+
     _instance = None  # stores singleton
 
     @staticmethod
@@ -62,6 +71,9 @@ class GlobalConstants:
                 kwargs[field.name],  # not supporting default vals
             )
 
+        if not validate_dataclass(instance):
+            raise ValueError("Wrong Types.")
+
         return instance
 
     # Functionality for creating a single instance that is then shared continually.
@@ -71,14 +83,22 @@ class GlobalConstants:
 
         elif len(kwargs) != 0:
             # We've already created an instance / run define_constants() already.
-            # (also causes errors when trying to init with arguments which is good)
+            # (also causes errors when trying to run regular init with arguments which is good)
             raise ValueError("Global Constants have already been defined.")
 
         return cls._instance
 
-    def __post_init__(self):
-        if not validate_dataclass(self):
-            raise ValueError("Wrong Types.")
+    def __post_init__(self, defaults):
+        # Populate defaults for fields that don't have them.
+        # TODO: Could be made faster with a flag or something to prevent this from running constantly after every init.
+        for field in fields(self):
+            if not hasattr(self, field.name):
+                if GlobalConstants._populate_defaults_instead_of_failing:
+                    object.__setattr__(self, field.name, defaults[field.name])
+                else:
+                    raise AttributeError(
+                        f"Attribute {field.name} doesn't exist. Try calling define_constants() first."
+                    )
 
 
 @dataclass(frozen=True)
@@ -185,13 +205,24 @@ def validate_dataclass(obj) -> bool:
     # Based off https://stackoverflow.com/a/50622643
     for field_name, field_def in obj.__dataclass_fields__.items():
         logger.debug(f"{field_name = }, {field_def = }")
-        actual_type = typing.get_origin(field_def.type) or field_def.type
-        if isinstance(field_def.type, types.UnionType) or actual_type == typing.Union:
-            # Handles both unions typed with pipe (|) and type defined unions (Number)
-            actual_type = field_def.type.__args__
 
-        logger.debug(f"{actual_type = }")
+        # Unsubscript the type if possible (list[str] -> list), etc.
+        actual_type = typing.get_origin(field_def.type) or field_def.type
+
+        # Init-only arguments
+        if isinstance(actual_type, InitVar):
+            # Get rid of the init_var wrapper.
+            # Save args:
+            initvar_subtype = actual_type.type
+
+            actual_type = typing.get_origin(initvar_subtype) or initvar_subtype
+
+        if isinstance(field_def.type, (types.UnionType)) or actual_type == typing.Union:
+            # Handles both unions typed with pipe (|) and type defined unions (Number)
+            actual_type = get_args(field_def.type)
+
         actual_value = getattr(obj, field_name)
+        logger.debug(f"{actual_type = }, {actual_value = }")
         if actual_value is not None and not isinstance(actual_value, actual_type):
             logger.error(
                 f"\t{field_name}: '{type(actual_value)}' instead of '{field_def.type}'"
@@ -199,12 +230,27 @@ def validate_dataclass(obj) -> bool:
             ret = False
 
         if actual_type == list:
-            sub_type = field_def.type.__args__
+            # TODO: Warning suppressed for now but should honestly be fixed by refactoring function.
+            list_types = get_args(field_def.type) or get_args(
+                initvar_subtype  # pyright: ignore[reportPossiblyUnboundVariable]
+            )
             for sub_val in actual_value:
-                if not isinstance(sub_val, sub_type):
+                if not isinstance(sub_val, list_types):
                     logger.error(
-                        f"\t{field_name}: {sub_val} (type {type(sub_val)}) is not one of {sub_type}."
+                        f"\t{field_name}: {sub_val} (type {type(sub_val)}) is not one of {list_types}."
                     )
                     ret = False
+
+        if actual_type == dict:
+            # TODO: getting the dict args this way only works because of how we're doing InitVar processing,
+            # very hacky and this should be a longer recursive function at some point.
+            dict_args = get_args(field_def.type) or get_args(
+                initvar_subtype  # pyright: ignore[reportPossiblyUnboundVariable]
+            )
+
+            # TODO: Handle dict validation (would want to do recurision with type parsing.)
+            logger.debug(
+                f"Dict validation (args: {get_args(dict_args)}) is not supported."
+            )
 
     return ret
