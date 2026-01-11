@@ -122,7 +122,7 @@ if not os.path.exists("./media"):
 main_scene = create_main_scene(meshcat)
 
 # Set up Perception Model
-grounded_sam_context = setup_grounded_sam()
+grounded_sam_context = setup_grounded_sam(config)
 
 # Keep track of all our trajectories to do a big sim at the end.
 all_q_trajs = []

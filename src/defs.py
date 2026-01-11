@@ -140,6 +140,9 @@ class ConstantsConfigInfo:
         place_iris_goal_region_epsilon: Epsilon value when creating IRIS-NP2 around goal region for pick -> place planning
         iiwa_q_initial: Initial rebot configuration used in simulation.
         query_objects: Objects we give "reports" on after every command simulation (position, rotation, etc.). Use model instance names.
+        grounding_model_size: Size of the grounding model we're using for GroundedSAM2. Can be "tiny" or "base". See https://github.com/IDEA-Research/Grounded-SAM-2 for info on checkpoint downloading.
+        sam_model_size: Size of the SAM model we're using for GroundedSAM2. Can be "tiny", "small", "base_plus", or "large". See https://github.com/IDEA-Research/Grounded-SAM-2 for info on checkpoint downloading.
+        torch_device: PyTorch Device used to evaluate GroundedSAM. Use "mps" for Metal Performance Shaders (M1 Mac), "cuda" for CUDA, "cpu" for cpu, etc.
     """
     scenario_filename: str = field(
         default="scenarios/living_room_scene_local_paths.yaml"
@@ -182,6 +185,11 @@ class ConstantsConfigInfo:
     )
 
     query_objects: list[str] = field(default_factory=lambda: [])
+
+    # Perception model config
+    grounding_model_size: str = field(default="tiny")  # or "base"
+    sam_model_size: str = field(default="tiny")  # or "base"
+    torch_device: str = field(default="cpu")  # or "base"
 
     # TODO: "Resume_From" positions/velocities property to break up simulations?
     # TODO: Set cameras we're using?

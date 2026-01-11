@@ -1,5 +1,6 @@
 constants:
   scenario_filename: "scenarios/living_room_scene_relative_paths.yaml"
+  torch_device: "cpu" # or "cuda", or "mps".
 
   # NOTE: When making your own config files, not every value has to be specified. Default values (listed here) get filled in automatically.
 

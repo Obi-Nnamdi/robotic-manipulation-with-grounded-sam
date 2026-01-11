@@ -148,23 +148,26 @@ def get_pick_collision_checker(
     return pick_scene_collision_checker
 
 
-def setup_grounded_sam() -> GroundedSAMContext:
+def setup_grounded_sam(config: ConstantsConfigInfo) -> GroundedSAMContext:
     logger.info("Initializing Perception Model")
 
-    sam2_checkpoint = "./Grounded_SAM_2/checkpoints/sam2.1_hiera_tiny.pt"
-    sam2_model_cfg = "configs/sam2.1/sam2.1_hiera_t.yaml"
-    # Switched to "base" from "tiny" model, seems to work slightly better.
-    # grounding_model = "IDEA-Research/grounding-dino-base" # Works for "mustard bottle command"
-    grounding_model = (
-        "IDEA-Research/grounding-dino-tiny"  # Works for "blue can" command
+    sam2_checkpoint = (
+        f"./Grounded_SAM_2/checkpoints/sam2.1_hiera_{config.sam_model_size}.pt"
+    )
+    # Pick the correct configs (from Grounded_SAM_2/sam2/configs/sam2.1)
+    config_dict_names = {"tiny": "t", "large": "l", "small": "s", "base_plus": "b+"}
+    sam2_model_cfg = (
+        f"configs/sam2.1/sam2.1_hiera_{config_dict_names[config.sam_model_size]}.yaml"
     )
 
-    device = "mps"  # M1 Mac Metal Performance Shader acceleration
+    # grounding_model = "IDEA-Research/grounding-dino-base" # Works for "mustard bottle command"
+    grounding_model = f"IDEA-Research/grounding-dino-{config.grounding_model_size}"
+
     grounded_sam_context = create_grounded_SAM_model(
         sam2_checkpoint=sam2_checkpoint,
         sam2_model_cfg=sam2_model_cfg,
         grounding_model=grounding_model,
-        device=device,
+        device=config.torch_device,
     )
 
     return grounded_sam_context
