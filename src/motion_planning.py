@@ -642,7 +642,9 @@ def generate_start_to_pick_iris_regions(
     if generate_home_region:
         logger.info("Running Home Region IRIS")
         home_common_options = create_default_common_iris_options_template(
-            q_initial, iter_limit=10, epsilon=0.02
+            q_initial,
+            iter_limit=config.pick_home_iris_region_max_iters,
+            epsilon=config.pick_home_iris_region_epsilon,
         )
         iris_regions["home_region"] = create_iris_np2_region(
             q_initial, pick_scene_collision_checker, home_common_options
@@ -714,7 +716,10 @@ def generate_start_to_pick_iris_regions(
     if generate_prepick_region:
         logger.info("Running Prepick Region IRIS")
         start_common_options = create_default_common_iris_options_template(
-            containment_point=q_prepick, cspace_margin=0.02
+            containment_point=q_prepick,
+            cspace_margin=0.02,
+            iter_limit=config.pick_prepick_iris_region_max_iters,
+            epsilon=config.pick_prepick_iris_region_epsilon,
         )
 
         iris_regions["prepick_region"] = create_iris_np2_region(
@@ -751,7 +756,7 @@ def generate_prepick_to_place_iris_regions(
 ) -> dict[str, HPolyhedron]:
     # Generate Home Region using IRIS-Zo with a bound from pick_iris_regions.
     # Really fast, could play with parameters though.
-    logger.info("Running Home Region IRIS")
+    logger.info("Running Home (Prepick) Region IRIS")
     place_home_iris_options = create_default_common_iris_options_template(
         containment_point=q_prepick, epsilon=config.place_iris_home_region_epsilon
     )

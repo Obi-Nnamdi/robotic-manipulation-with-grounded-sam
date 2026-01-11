@@ -131,6 +131,10 @@ class ConstantsConfigInfo:
         grasp_samples: Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
         grasp_iris_region_epsilon: Value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
         grasp_iris_region_max_iters: Number of iterations for generating grasp IRIS region.
+        pick_home_iris_region_epsilon: epsilon for our initial iiwa configuration IRIS region when picking
+        pick_home_iris_region_max_iters: Max number of iterations for generating pick_home region.
+        pick_prepick_iris_region_epsilon: epsilon for our prepick iiwa configuration IRIS region when picking
+        pick_prepick_iris_region_max_iters: Max number of iterations for generating pick_prepick region.
         pick_iris_regions_save_path: Determines where we save our IRIS region cache when doing initial -> pick planning.
         use_iris_cache_on_first_iter: Uses the IRIS cache from other runs to speed up the first command of this one.
         pick_velocity_limit_factor: What proportion of the robot's total speed we're allowed to go when picking up our object.
@@ -163,6 +167,12 @@ class ConstantsConfigInfo:
 
     grasp_samples: int = field(default=500)
     grasp_ik_pos_tol: Number = field(default=0)
+
+    pick_home_iris_region_epsilon: float = field(default=0.02)
+    pick_home_iris_region_max_iters: int = field(default=10)
+
+    pick_prepick_iris_region_epsilon: float = field(default=0.01)
+    pick_prepick_iris_region_max_iters: int = field(default=3)
 
     grasp_iris_region_epsilon: float = field(default=0.001)
     grasp_iris_region_max_iters: int = field(default=1)
