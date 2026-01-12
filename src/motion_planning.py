@@ -728,11 +728,13 @@ def generate_start_to_pick_iris_regions(
     if generate_prepick_region:
         logger.info("Running Prepick Region IRIS")
         start_common_options = create_default_common_iris_options_template(
-            containment_point=q_prepick,
             cspace_margin=0.02,
             iter_limit=config.pick_prepick_iris_region_max_iters,
             epsilon=config.pick_prepick_iris_region_epsilon,
         )
+        # Enforce that the prepick region has both the grasp and prepick config in it.
+        containment_points = np.hstack([q_prepick.reshape(7, 1), q_grasp.reshape(7, 1)])
+        start_common_options.containment_points = containment_points
 
         iris_regions["prepick_region"] = create_iris_np2_region(
             q_prepick, pick_scene_collision_checker, start_common_options
