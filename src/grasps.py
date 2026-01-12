@@ -142,7 +142,9 @@ def check_collision_free(
     q_initial: np.ndarray,
     plant_context: Context,
     collision_dist=0.001,
+    pos_tol=0.0,
     max_iters=50,
+    repel_point: np.ndarray | None = None,
     mode: Literal["finger_priority", "gripper_priority"] = "finger_priority",
 ) -> tuple[bool, np.ndarray | None]:
     """
@@ -164,9 +166,10 @@ def check_collision_free(
         q_initial,
         collision_dist=collision_dist,
         theta_bound=0.01 * np.pi,
-        pos_tol=GlobalConstants().grasp_ik_pos_tol,
+        pos_tol=pos_tol,
         max_iters=max_iters,  # Limit max iters to solve quickly
         verbose=False,
+        repel_point=repel_point,
         mode=mode,
     )
 
@@ -190,6 +193,7 @@ def get_filtered_grasps(
     X_WO: RigidTransform,
     plant: MultibodyPlant,
     q_initial: np.ndarray,
+    original_mesh: trimesh.Trimesh,
     plant_context: Context,
     plot_output: bool = False,
     log_level=logging.INFO,
@@ -247,7 +251,12 @@ def get_filtered_grasps(
             # map the grasp to the world frame and check if it is collision free.
             X_WG = X_WO @ candidate_grasp
             collision_free_status, grasp_ik_result = check_collision_free(
-                X_WG, plant, q_initial, plant_context, mode="finger_priority"
+                X_WG,
+                plant,
+                q_initial,
+                plant_context,
+                mode="finger_priority",
+                pos_tol=GlobalConstants().grasp_ik_pos_tol,
             )
             if not collision_free_status:
                 collision_counter += 1
@@ -264,12 +273,19 @@ def get_filtered_grasps(
 
             # TODO: Better way to check prepick collision status? Might be nice to use a
             # CollisionChecker and its CalcRobotClearance() method with some smart things added to it
+
+            # When making grasps try and get the gripper body away from the mesh centroid.
+            # This is done to try and make prepicks more reasonable as possible (i.e. don't want a prepick pulling an object in a weird direction)
+            p_OCentroid = original_mesh.center_mass
+            p_WCentroid = X_WO @ p_OCentroid
             prepick_collision_free_status, prepick_ik_result = check_collision_free(
                 compute_prepick_pose(X_WGactual),
                 plant,
                 grasp_ik_result,
                 plant_context,
                 collision_dist=GlobalConstants().grasp_prepick_ik_collision_dist,
+                repel_point=p_WCentroid,
+                pos_tol=GlobalConstants().grasp_prepick_ik_pos_tol,
                 mode="finger_priority",
             )
 
@@ -357,6 +373,7 @@ def sample_grasp(
         X_WO=X_WO,
         plant=plant,
         q_initial=q_initial,
+        original_mesh=mesh,
         plant_context=plant_context,
         plot_output=plot_output,
     )

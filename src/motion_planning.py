@@ -69,6 +69,7 @@ def solve_IK(
     raise_error: bool = False,
     max_iters: int | None = None,
     verbose: bool = False,
+    repel_point: np.ndarray | None = None,
     mode: Literal["finger_priority", "gripper_priority"] = "finger_priority",
 ) -> np.ndarray | None:
     """
@@ -130,6 +131,13 @@ def solve_IK(
             plant.world_frame(),
             X_WG_target.rotation(),
             theta_bound,
+        )
+
+    if repel_point is not None:
+        # Add a constraint that the gripper should try and get as far away from this point as possible.
+        cost_mat = -np.eye(3) * 3.0  # make it more important than orientation cost
+        ik.AddPositionCost(
+            ee_frame, [0, 0, 0], plant.world_frame(), repel_point, cost_mat  # type: ignore
         )
 
     # get the joint space variables
@@ -734,7 +742,7 @@ def generate_start_to_pick_iris_regions(
         )
         # Enforce that the prepick region has both the grasp and prepick config in it.
         containment_points = np.hstack([q_prepick.reshape(7, 1), q_grasp.reshape(7, 1)])
-        start_common_options.containment_points = containment_points
+        start_common_options.containment_points = containment_points  # type: ignore
 
         iris_regions["prepick_region"] = create_iris_np2_region(
             q_prepick, pick_scene_collision_checker, start_common_options

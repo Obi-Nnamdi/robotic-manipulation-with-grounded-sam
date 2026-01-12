@@ -182,6 +182,7 @@ class ConstantsConfigInfo:
 
     grasp_samples: int = field(default=500)
     grasp_ik_pos_tol: Number = field(default=0)
+    grasp_prepick_ik_pos_tol: Number = field(default=0)
     grasp_prepick_dist: Number = field(default=0.17)
     grasp_sample_seed: int = field(default=10)
 
@@ -256,6 +257,7 @@ class GlobalConstants:
     scenario_filename: str = field(init=False)
     gripper_open: float = field(init=False)
     grasp_ik_pos_tol: Number = field(init=False)
+    grasp_prepick_ik_pos_tol: Number = field(init=False)
     grasp_prepick_dist: Number = field(init=False)
     grasp_prepick_ik_collision_dist: Number = field(init=False)
 
