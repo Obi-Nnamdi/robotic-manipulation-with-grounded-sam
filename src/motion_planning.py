@@ -405,6 +405,16 @@ def create_iris_zo_region(
             collision_checker.model().plant()
         )
 
+    # TODO: Tracking a bug that occurs using the "detailed_sim_config"
+    # Where we get "Failure at external/drake+/planning/iris/iris_zo.cc:102 in IrisZo(): condition 'domain.PointInSet(current_ellipsoid_center)' failed."
+    # even though it seems like starting ellipsoid is actually inside of everything properly?
+    # My only guess is that it's a rounding error of some sort becuase it makes no sense
+    # For now, this has been wrapped in a try-except loop.
+    logger.debug(f"{q_seed = }")
+    logger.debug(f"{starting_ellipsoid.center() = }")
+    logger.debug(f"{q_seed - starting_ellipsoid.center() = }")
+    logger.debug(f"{bounding_region.PointInSet(starting_ellipsoid.center()) = }")
+
     return IrisZo(
         collision_checker,
         starting_ellipsoid,
@@ -549,6 +559,7 @@ def gcs_trajopt_from_start_to_goal(
         if running_as_notebook:
             show_gcs_graph(gcs.graph_of_convex_sets())
         else:
+            logger.info("Saving GCS Graph")
             save_gcs_graph(
                 gcs.graph_of_convex_sets(),
                 # TODO: Collisions between gcs graphs for pick and placing (not a large concern idm)
@@ -762,12 +773,18 @@ def generate_prepick_to_place_iris_regions(
     )
 
     # Use our prepick region from our pick_plant to generate our place_home_region
-    place_home_region = create_iris_zo_region(
-        q_prepick,
-        place_scene_collision_checker,
-        place_home_iris_options,
-        bounding_region=pick_iris_regions["prepick_region"],
-    )
+    try:
+        place_home_region = create_iris_zo_region(
+            q_prepick,
+            place_scene_collision_checker,
+            place_home_iris_options,
+            bounding_region=pick_iris_regions["prepick_region"],
+        )
+    except:
+        logger.info("Iris-Zo Failed, trying with Iris-NP2 from scratch.")
+        place_home_region = create_iris_np2_region(
+            q_prepick, place_scene_collision_checker, place_home_iris_options
+        )
 
     logger.info(
         f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["prepick_region"])}"
