@@ -184,21 +184,25 @@ for i, command in enumerate(pick_place_commands):
 
     report_on_query_objects(main_scene, config.query_objects)
 
-    clear_meshcat_anim(meshcat)
+    if len(pick_place_commands) > 1:
+        clear_meshcat_anim(meshcat)
+
     if config.flush_meshcat_between_commands:
         meshcat.Flush()  # wait for meshcat to finish sending data to browser.
+if len(pick_place_commands) > 1:
+    logger.info(
+        "All Commands Executed, simulating all commands at once from beginning."
+    )
+    full_q_traj = CompositeTrajectory.AlignAndConcatenate(all_q_trajs)
+    full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(all_wsg_trajs)
+    sim_trajectories(full_q_traj, full_wsg_traj, meshcat)
 
-logger.info("All Commands Executed, simulating all commands at once from beginning.")
-full_q_traj = CompositeTrajectory.AlignAndConcatenate(all_q_trajs)
-full_wsg_traj = CompositeTrajectory.AlignAndConcatenate(all_wsg_trajs)
-sim_trajectories(full_q_traj, full_wsg_traj, meshcat)
+    if config.verbose:
+        final_html_save_path = config._path_verbose_output_save_dir / "full_sim.html"
+        save_meshcat_html(meshcat, final_html_save_path)
 
-if config.verbose:
-    final_html_save_path = config._path_verbose_output_save_dir / "full_sim.html"
-    save_meshcat_html(meshcat, final_html_save_path)
-
-end_time = time.perf_counter()
-logger.info(
-    f"Finished simulating {len(pick_place_commands)} commands in {end_time - start_time:.2f}s"
-)
+    end_time = time.perf_counter()
+    logger.info(
+        f"Finished simulating {len(pick_place_commands)} commands in {end_time - start_time:.2f}s"
+    )
 suspend_meshcat(meshcat, "Quit")
