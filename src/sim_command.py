@@ -10,6 +10,7 @@ from helpers import (
     get_iiwa_model_instance_index,
     save_meshcat_html,
     suspend_meshcat,
+    get_all_camera_names,
 )
 from model import (
     GroundedSAMContext,
@@ -271,7 +272,8 @@ def execute_and_simulate_command(
     # Render Images from Cameras
     logger.info("Rendering Scene Images")
 
-    cameras = ["camera0", "camera1", "camera2", "camera3"]
+    # Use custom camera list names if availiable
+    cameras = config.custom_camera_list or get_all_camera_names(main_scene.station)
     camera_images = get_all_camera_images(
         main_scene.station,
         main_scene.station_context,

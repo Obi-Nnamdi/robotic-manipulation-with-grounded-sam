@@ -41,7 +41,7 @@ import trimesh
 import os
 import re
 
-from typing import Literal, TypeVar
+from typing import Literal, TypeVar, Callable
 
 
 # Implement logging
@@ -615,7 +615,11 @@ def save_meshcat_html(meshcat: Meshcat, save_loc: os.PathLike):
         f.write(meshcat.StaticHtml())
 
 
-def suspend_meshcat(meshcat: Meshcat, button_name="Quit"):
+def suspend_meshcat(
+    meshcat: Meshcat,
+    button_name="Quit",
+    meshcat_function: Callable[[Meshcat], None] | None = None,
+):
     """
     Pause execution of program to wait for user input on meshcat.
     """
@@ -623,6 +627,8 @@ def suspend_meshcat(meshcat: Meshcat, button_name="Quit"):
     meshcat.AddButton(button_name, "Escape")
 
     while meshcat.GetButtonClicks(button_name) < 1:
+        if meshcat_function is not None:
+            meshcat_function(meshcat)
         pass
 
     meshcat.DeleteButton(button_name)
@@ -730,7 +736,7 @@ def pretty_print_rpy(rpy: RollPitchYaw):
 def pretty_print_transform(transform: RigidTransform) -> str:
     return f"""
     Rotation: {pretty_print_rpy(transform.rotation().ToRollPitchYaw())}
-    Position: {list(transform.translation())}"""
+    Position: {transform.translation().tolist()}"""
 
 
 def report_on_query_objects(scene: SceneInfo, query_objects: list[str]):
@@ -750,3 +756,37 @@ def report_on_query_objects(scene: SceneInfo, query_objects: list[str]):
                 X_WFrame = frame.CalcPoseInWorld(scene.plant_context)
                 logger.info(f"World Transform: {pretty_print_transform(X_WFrame)}")
         logger.info(f"----------")
+
+
+def print_meshcat_camera_position(meshcat: Meshcat):
+    """
+    Gets (and prints) the current camera pose.
+    Requires that meshcat was called with track_camera query parameter
+    (e.g. http://localhost:7000/?tracked_camera=on)
+    """
+    meshcat_cam_transform = meshcat.GetTrackedCameraPose()
+    if meshcat_cam_transform is not None:
+        logger.info(
+            "Meshcat Camera Transform:%s", pretty_print_transform(meshcat_cam_transform)
+        )
+        logger.info("============")
+
+
+def get_all_camera_names(station: RobotDiagram) -> list[str]:
+    """
+    Regex match camera names based on station output ports.
+    """
+    camera_names = set()  # no duplicates
+    camera_name_regex = r"(\w+).rgb_image"
+    for port_num in range(station.num_output_ports()):
+        port_name = station.get_output_port(port_num).get_name()
+
+        # Try and match port name to the regex string and add its capturing group
+        matches = re.match(camera_name_regex, port_name)
+        if matches is not None:
+            groupNum = 1  # 0 always reserved for full match
+            camera_names.add(matches.group(groupNum))
+
+    logger.debug(f"Camera Names: {sorted(list(camera_names))}")
+
+    return sorted(list(camera_names))

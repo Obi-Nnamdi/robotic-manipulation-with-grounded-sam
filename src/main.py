@@ -41,6 +41,7 @@ from helpers import (
     save_meshcat_html,
     suspend_meshcat,
     get_file_safe_command_string,
+    print_meshcat_camera_position,
 )
 
 
@@ -87,7 +88,11 @@ os.environ["PATH"] = "/opt/homebrew/bin:" + current_path
 logger = logging.getLogger(__name__)
 setup_logging(
     logger,
-    config._path_verbose_output_save_dir / config.log_save_file,
+    (
+        config._path_verbose_output_save_dir / config.log_save_file
+        if config.log_save_file is not None
+        else None
+    ),
     config.verbose,
 )
 
@@ -120,6 +125,8 @@ if not os.path.exists("./media"):
 
 # ### Creating Living Room and Publishing Context
 main_scene = create_main_scene(meshcat)
+if config.initial_meshcat_debug:
+    suspend_meshcat(meshcat, "Quit Meshcat Debug", print_meshcat_camera_position)
 
 # Set up Perception Model
 grounded_sam_context = setup_grounded_sam(config)

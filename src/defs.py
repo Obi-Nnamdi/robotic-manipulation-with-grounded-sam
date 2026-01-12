@@ -123,6 +123,7 @@ class ConstantsConfigInfo:
           Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
         verbose_output_save_dir: When using a relative path, defined from /src working directory.
         log_save_file: Name of log file generated in `verbose_output_save_dir` when `verbose` is `True`.
+        initial_meshcat_debug: If True, the script freezes at the start and prints debug information about Meshcat. Do NOT use with a log file (i.e. verbose=True) unless you want it to be gigantic.
         pause_script_between_commands: If True, the script freezes in between commands and you click a meshcat button to resume.
         flush_meshcat_between_commands: Allow meshcat to "catch up" between commands (good when watching script progress on a browser)
         gripper_open: Open joint value for gripper.
@@ -144,6 +145,7 @@ class ConstantsConfigInfo:
         place_iris_goal_region_epsilon: Epsilon value when creating IRIS-NP2 around goal region for pick -> place planning
         iiwa_q_initial: Initial rebot configuration used in simulation.
         query_objects: Objects we give "reports" on after every command simulation (position, rotation, etc.). Use model instance names.
+        custom_camera_list: Custom list of cameras in the scene to use for doing perception to find pick and place objects/locations.
         grounding_model_size: Size of the grounding model we're using for GroundedSAM2. Can be "tiny" or "base". See https://github.com/IDEA-Research/Grounded-SAM-2 for info on checkpoint downloading.
         sam_model_size: Size of the SAM model we're using for GroundedSAM2. Can be "tiny", "small", "base_plus", or "large". See https://github.com/IDEA-Research/Grounded-SAM-2 for info on checkpoint downloading.
         torch_device: PyTorch Device used to evaluate GroundedSAM. Use "mps" for Metal Performance Shaders (M1 Mac), "cuda" for CUDA, "cpu" for cpu, etc.
@@ -156,8 +158,9 @@ class ConstantsConfigInfo:
 
     verbose_output_save_dir: str = field(default="./media/output")
 
-    log_save_file: str = field(default="main_log.log")
+    log_save_file: str | None = field(default="main_log.log")
 
+    initial_meshcat_debug: bool = field(default=False)
     pause_script_between_commands: bool = field(default=False)
     flush_meshcat_between_commands: bool = field(default=True)
 
@@ -195,6 +198,8 @@ class ConstantsConfigInfo:
     )
 
     query_objects: list[str] = field(default_factory=lambda: [])
+    # TODO: technically won't validate the str part of the list.
+    custom_camera_list: list[str] | None = field(default=None)
 
     # Perception model config
     grounding_model_size: str = field(default="tiny")  # or "base"
