@@ -1,0 +1,41 @@
+commands:
+  - ["can on ground.", "white box bin."]
+constants:
+  scenario_filename: "scenarios/living_room_can_on_floor_cam_moved.yaml"
+  torch_device: "mps"
+  grounding_model_size: "base"
+  sam_model_size: "small" # for some reason this is very important
+  
+
+  verbose: True  # Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
+  verbose_output_save_dir: "./media/output" # Defined from /src working directory
+  log_save_file: "main_log.log"
+
+  pause_script_between_commands: False  # If True, the script freezes in between commands and you click a meshcat button to resume.
+  flush_meshcat_between_commands: True  # Allow meshcat to "catch up" between commands (good when watching script progress on a browser)
+  
+  place_z_offset:  0.2  # How far above (in meters) we place our target object on the place loc top bounding box
+
+  grasp_samples: 3000  # Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
+  grasp_ik_pos_tol: 0
+
+  grasp_iris_region_epsilon: 0.001  # value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
+  grasp_iris_region_max_iters: 2
+
+  pick_prepick_iris_region_max_iters: 10
+
+  pick_iris_regions_save_path: "./media/iris_regions_to_grasp.yaml"
+  use_iris_cache_on_first_iter: False  # Uses the IRIS cache from other runs to speed up the first command of this one.
+
+  pick_velocity_limit_factor: 0.4  # What proportion of the robot's total speed we're allowed to go when picking up our object
+  # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
+  place_velocity_limit_factor: 0.4  # What proportion of the robot's total speed we're allowed to go when placing our object
+
+  place_iris_home_region_epsilon: 0.05
+  place_iris_start_region_epsilon: 0.05
+  place_iris_goal_region_epsilon: 0.05
+
+  iiwa_q_initial: [0, 0.1, 0, -1.2, 0, 1.6, 0]
+
+  query_objects:
+    - "potted_meat_can"

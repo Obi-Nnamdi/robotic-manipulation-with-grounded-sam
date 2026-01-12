@@ -1,0 +1,315 @@
+# Documentation (ish): https://deepnote.com/workspace/Robotic-Manipulation-Fall-2025-c61e4683-fb28-426e-8195-0d5278fedbe9/project/01-Introduction-Duplicate-9ce3f6d0-3e8b-4f01-b6b8-1184c3792b47/notebook/306be6475c93455d9355c1d62ad42d4b?secondary-sidebar-autoopen=true&secondary-sidebar=agent
+# More models: https://github.com/RobotLocomotion/models
+# YCB Models: https://github.com/RobotLocomotion/models/tree/master/ycb
+# Textbook documentation: https://manipulation.csail.mit.edu/robot.html#hardware_station
+# SDF Documentation: http://sdformat.org/spec?ver=1.12&elem=sdf
+# Some drake documentation on parsing YAML Files: https://drake.mit.edu/pydrake/pydrake.multibody.parsing.html#module-pydrake.multibody.parsing
+# YAML Serialization Documentation: https://drake.mit.edu/doxygen_cxx/group__yaml__serialization.html
+# NOTE: All relative files are specified relative to the /src directory.
+directives:
+
+# Why am I creating this world_origin frame? It's to get around an issue that happens because quaternion_floating joints
+# for non-welded free-body objects aren't created until the "finalize" function is created,
+# (i.e. they have their default_free_body_pose depend on just "world")
+# and by then it's too late to edit them while building.
+- add_frame:
+    name: world_origin
+    X_PF:
+        base_frame: world
+        rotation: !Rpy { deg: [0, 0, 0]}
+        translation: [0, 0, 0]
+
+- add_model:
+    name: iiwa
+    file: "file://assets/iiwa7_with_modified_box_collision.sdf"
+    default_joint_positions:
+        iiwa_joint_1: [0]
+        iiwa_joint_2: [0.1]
+        iiwa_joint_3: [0]
+        iiwa_joint_4: [-1.2]
+        iiwa_joint_5: [0]
+        iiwa_joint_6: [ 1.6]
+        iiwa_joint_7: [0]
+- add_weld:
+    parent: world
+    child: iiwa::iiwa_link_0
+
+# Big table underneath everything
+- add_model:
+    name: table
+    file: package://manipulation/table.sdf
+- add_weld:
+    parent: world
+    child: table::table_link
+    X_PC:
+        translation: [0.0, 0.0, -0.05]
+        rotation: !Rpy { deg: [0, 0, -90] }
+
+- add_model:
+    name: stand
+    file: package://manipulation/stand.sdf
+- add_weld:
+    parent: world
+    child: stand::stand_body
+    X_PC:
+        translation: [0.7, 0.5, 0.0]
+        rotation: !Rpy { deg: [0, 0, 0] }
+
+#### Left-side table (way too big atm, look into scaling down)
+- add_model:
+    name: wide_table
+    file: "file://assets/table_wide.sdf"
+    # https://github.com/RobotLocomotion/models/blob/master/manipulation_station/table_wide.sdf
+- add_weld:
+    parent: world
+    child: wide_table::table_body
+    X_PC:
+        translation: [0.20, 0.6, 0.25]
+        rotation: !Rpy { deg: [0, 0, 90]}
+
+## Objects placed on top of table:
+- add_model:
+    name: potted_meat_can
+    file: package://drake_models/ycb/010_potted_meat_can.sdf
+    default_free_body_pose:
+        base_link_meat:
+            # translation: [-.4, 0.4, 0.05]
+            # rotation: !Rpy { deg: [-43, 0, 180]}
+            translation: [0.6,         -.2,  0.02629829]
+            rotation: !Rpy { deg: [0, 0, -180]}
+            base_frame: world_origin
+
+
+- add_model:
+    # Non-convex bell pepper
+    name: bell_pepper
+    file: package://drake_models/veggies/yellow_bell_pepper_no_stem_low.sdf
+    default_free_body_pose:
+        yellow_bell_pepper_no_stem:
+            translation: [0.10, 0.6, 0.29]
+            rotation: !Rpy { deg: [-90, 0, 180]}
+            base_frame: world_origin
+
+# Shelves
+- add_model:
+    name: shelves
+    file: package://drake_models/manipulation_station/shelves.sdf
+    # alternatively package://manipulation/shelves.sdf to get a pure white version
+- add_weld:
+    parent: world
+    child: shelves::shelves_body
+    X_PC:
+        translation: [0.9, 0, 0.3995]   # was 0.9057, now ~25cm further in +x
+        rotation: !Rpy { deg: [0, 0, 180]}
+
+- add_model:
+    name: cheez_it
+    file: package://manipulation/hydro/003_cracker_box.sdf
+    default_free_body_pose:
+        base_link_cracker:
+            translation: [0.05, -0.18, 0.245]
+            rotation: !Rpy { deg: [-90, 0, 0] }
+            base_frame: shelves::shelves_body
+
+- add_model:
+    name: sugar_box
+    file: package://manipulation/hydro/004_sugar_box.sdf
+    default_free_body_pose:
+        base_link_sugar:
+            translation: [0.1, 0.15, -0.035]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            # No welding necessary!
+            base_frame: shelves::shelves_body
+
+- add_model:
+    name: soup_can
+    file: package://manipulation/hydro/005_tomato_soup_can.sdf
+    default_free_body_pose:
+        base_link_soup:
+            translation: [0.1, -0.17, -0.072]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            base_frame: shelves::shelves_body
+
+- add_model:
+    name: soup_can2
+    file: package://manipulation/hydro/005_tomato_soup_can.sdf
+    default_free_body_pose:
+        base_link_soup:
+            translation: [0.1, -0.17, 0.03]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            base_frame: shelves::shelves_body
+
+- add_model:
+    name: gelatin_box
+    file: package://manipulation/hydro/009_gelatin_box.sdf
+    default_free_body_pose:
+        base_link_gelatin:
+            translation: [0.1, 0.02, -0.087]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            base_frame: shelves::shelves_body
+
+- add_model:
+    name: gelatin_box2
+    file: package://manipulation/hydro/009_gelatin_box.sdf
+    default_free_body_pose:
+        base_link_gelatin:
+            translation: [0.03, -0.01, -0.087]
+            rotation: !Rpy { deg: [-90, 0, -90] }
+            base_frame: shelves::shelves_body
+
+- add_model:
+    name: mustard
+    file: package://manipulation/hydro/006_mustard_bottle.sdf
+    default_free_body_pose:
+        base_link_mustard:
+            translation: [-0.068, 0.1, 0.263]
+            rotation: !Rpy { deg: [0, 0, 0] }
+            base_frame: stand::stand_body
+
+# Letter placed in the scene (free body pose)
+- add_model:
+    name: N_letter
+    file: "file://assets/N_model/N.sdf"
+    default_free_body_pose:
+        N_body_link:
+            # translation: [0.52, -0.05, 0.26]
+            translation: [0.62, 0.52, 0.26]
+            rotation: !Rpy { deg: [0, 0, 180] }
+            base_frame: world_origin
+
+
+# BINS:
+- add_model:
+    name: bin
+    file: package://drake_models/manipulation_station/bin.sdf
+- add_weld:
+    parent: world
+    child: bin::bin_base
+    X_PC:
+        translation: [0.3, -0.6, 0]
+        rotation: !Rpy {deg: [0, 0, 90]}
+
+###### CAMERAS #######
+
+# Left Camera (near table)
+- add_frame:
+    name: camera0_origin
+    X_PF:
+        base_frame: world
+        rotation: !Rpy { deg: [-120.0, 0.0, 180.0]}
+        translation: [.1, 1.2, 0.8]
+
+- add_model:
+    name: camera0
+    file: package://manipulation/camera_box.sdf
+
+- add_weld:
+    parent: camera0_origin
+    child: camera0::base
+
+# Back Camera (Near shelf)
+- add_frame:
+    name: camera1_origin
+    X_PF:
+        base_frame: world
+        rotation: !Rpy { deg: [-170, 0.0, 90.0]}
+        translation: [0.6, -0.1, 0.7]
+
+- add_model:
+    name: camera1
+    file: package://manipulation/camera_box.sdf
+
+- add_weld:
+    parent: camera1_origin
+    child: camera1::base
+
+# Front Camera (near iiwa)
+- add_frame:
+    name: camera2_origin
+    X_PF:
+        base_frame: world
+        rotation: !Rpy { deg: [-100.0, 0.0, -90.0]}
+        translation: [-0.8, 0.1, .7]
+
+- add_model:
+    name: camera2
+    file: package://manipulation/camera_box.sdf
+
+- add_weld:
+    parent: camera2_origin
+    child: camera2::base
+
+
+# Right camera (near bin)
+- add_frame:
+    name: camera3_origin
+    X_PF:
+        base_frame: world
+        rotation: !Rpy { deg: [-120.0, 0.0, 0]}
+        translation: [.1, -1, 0.8]
+
+- add_model:
+    name: camera3
+    file: package://manipulation/camera_box.sdf
+
+- add_weld:
+    parent: camera3_origin
+    child: camera3::base
+
+cameras:
+    # Setting Render Params
+    # https://drake.mit.edu/doxygen_cxx/structdrake_1_1systems_1_1sensors_1_1_camera_config.html
+    camera0:
+        name: camera0
+        depth: True
+        X_PB:
+            base_frame: camera0::base
+        # Overall, too much resolution can be a bad thing wrt. point cloud processing (SAM usually has to be more airtight as it increases)
+        # width: 1280
+        # height: 960
+        renderer_name: complex_renderer
+        renderer_class: !RenderEngineVtkParams
+            cast_shadows: False # A bit too much right now
+            shadow_map_size: 2048 # High res enough I'd say
+            lights: [
+                {type: "point", intensity: 1, frame: "world", position: [.4, .1, .3], attenuation_values: [1, 0, 0]},    
+                {type: "directional", frame: "world", direction: [.2, .2, -1], intensity: 2},  
+                {type: "directional", frame: "camera", direction: [0, 0, 1], intensity: 2},  
+            ]
+            ssao:
+                radius: .5
+                sample_count: 256
+                blur: True
+                intensity_shift: .1
+                intensity_scale: .8
+    camera1:
+        name: camera1
+        depth: True
+        # width: 1280
+        # height: 960
+        renderer_name: complex_renderer
+        X_PB:
+            base_frame: camera1::base
+    camera2:
+        name: camera2
+        depth: True
+        # width: 1280
+        # height: 960
+        renderer_name: complex_renderer
+        X_PB:
+            base_frame: camera2::base
+    camera3:
+        name: camera3
+        depth: True
+        # width: 1280
+        # height: 960
+        renderer_name: complex_renderer
+        X_PB:
+            base_frame: camera3::base
+
+model_drivers:
+    iiwa: !IiwaDriver
+      control_mode: position_only
+      hand_model_name: gripper
+    # Added if WeldGripper is true.
+    # gripper: !SchunkWsgDriver {}
