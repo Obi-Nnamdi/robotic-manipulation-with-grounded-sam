@@ -339,7 +339,7 @@ def execute_and_simulate_command(
         iiwa_q_initial,
         welded_scene.plant_context,
         config.grasp_samples,
-        seed=10,
+        seed=config.grasp_sample_seed,
         plot_output=False,
     )
 
