@@ -552,6 +552,7 @@ def execute_and_simulate_command(
         wsg_place_traj,
         config.gripper_open,
         config.gripper_close,
+        prepick_time=config.prepick_time,
     )
 
     # Final Simulation

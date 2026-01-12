@@ -9,6 +9,7 @@ constants:
 
   place_planning_convex_hull_scale: 1.2
   grasp_prepick_dist: 0.20
+  prepick_time: 1
 
   # Very important, forces the grasp prepicks to be more normal when dealing with shelves
   grasp_prepick_ik_collision_dist: 0.04

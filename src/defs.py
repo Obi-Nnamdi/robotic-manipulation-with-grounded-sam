@@ -129,6 +129,7 @@ class ConstantsConfigInfo:
         add_unmasked_point_clouds_to_meshcat: Add full point clouds for all clouds to initial meshcat scene.
         gripper_open: Open joint value for gripper.
         gripper_close: Closed joint value for gripper.
+        prepick_time: Time it takes to go from grip -> prepick position (in seconds)
         place_z_offset: How far (in meters) we put our gripper above the identified place location's bounding box.
         grasp_samples: Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
         grasp_prepick_dist: Distance from the grasp position to its prepick pose. Default value is usually fine. Increase if you're trying to pick up a very large object.
@@ -169,8 +170,11 @@ class ConstantsConfigInfo:
     flush_meshcat_between_commands: bool = field(default=True)
     add_unmasked_point_clouds_to_meshcat: bool = field(default=False)
 
+    # Trajectory params
     gripper_open: Number = field(default=0.107)
     gripper_close: Number = field(default=0)
+    prepick_time: Number = field(default=0.5)
+
     place_z_offset: Number = field(default=0.2)
 
     grasp_samples: int = field(default=500)
