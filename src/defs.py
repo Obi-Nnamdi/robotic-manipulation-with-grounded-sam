@@ -172,6 +172,8 @@ class ConstantsConfigInfo:
 
     grasp_samples: int = field(default=500)
     grasp_ik_pos_tol: Number = field(default=0)
+    grasp_prepick_dist: Number = field(default=0.17)
+    place_planning_convex_hull_scale: Number = field(default=1.2)
 
     pick_home_iris_region_epsilon: float = field(default=0.02)
     pick_home_iris_region_max_iters: int = field(default=10)
@@ -237,6 +239,7 @@ class GlobalConstants:
     scenario_filename: str = field(init=False)
     gripper_open: float = field(init=False)
     grasp_ik_pos_tol: Number = field(init=False)
+    grasp_prepick_dist: Number = field(init=False)
 
     # NOTE: Exists only because there is a possibility for functions depending on this to
     # run without constants ever being defined. In that case, it might be best for the functions

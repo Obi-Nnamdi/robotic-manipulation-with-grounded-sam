@@ -391,5 +391,5 @@ def sample_grasp(
 
 
 def compute_prepick_pose(X_WG: RigidTransform) -> RigidTransform:
-    X_GGprepick = RigidTransform([0, -0.17, 0.0])
+    X_GGprepick = RigidTransform([0, -GlobalConstants().grasp_prepick_dist, 0.0])
     return X_WG @ X_GGprepick

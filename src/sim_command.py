@@ -479,7 +479,7 @@ def execute_and_simulate_command(
         model_convex_hull,
         welded_scene.plant,
         welded_scene.plant_context,
-        mesh_padding_scale=1.2,
+        mesh_padding_scale=config.place_planning_convex_hull_scale,
     )
 
     meshcat.Delete()
