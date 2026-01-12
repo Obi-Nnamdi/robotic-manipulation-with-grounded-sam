@@ -38,7 +38,7 @@ def sample_colinear_points(
     candidates = []
 
     # sample `n_sample_points` from the surface of the mesh
-    samples, face_indices = trimesh.sample.sample_surface(
+    samples, face_indices = trimesh.sample.sample_surface(  # type: ignore
         mesh, n_sample_points, seed=seed
     )
 
@@ -127,7 +127,7 @@ def compute_grasp_from_points(
 
     # Offset
     offset = [0, -0.1, 0]
-    X_GGoff = RigidTransform(offset)
+    X_GGoff = RigidTransform(offset)  # type: ignore
 
     X_OGoff = X_OG @ X_GGoff    
     return X_OGoff
@@ -391,5 +391,5 @@ def sample_grasp(
 
 
 def compute_prepick_pose(X_WG: RigidTransform) -> RigidTransform:
-    X_GGprepick = RigidTransform([0, -GlobalConstants().grasp_prepick_dist, 0.0])
+    X_GGprepick = RigidTransform([0, -GlobalConstants().grasp_prepick_dist, 0.0])  # type: ignore
     return X_WG @ X_GGprepick
