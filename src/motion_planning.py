@@ -63,6 +63,7 @@ def solve_IK(
     X_WG_target: RigidTransform,
     ee_frame: RigidBodyFrame,
     q_initial: np.ndarray,
+    collision_dist: float = 0.001,
     theta_bound: float = 0.01 * np.pi,
     pos_tol: float = 0,
     raise_error: bool = False,
@@ -85,9 +86,9 @@ def solve_IK(
     ik = InverseKinematics(plant, plant_context)  # type: ignore
     # Add a minimum distance we must keep from all geometries in our environment
     # (this is to prevent collisions)
-    # use a minimum distance (aka bound in the Drake function args) of 0.001
-    # and an influence_distance_offset of 0.01
-    ik.AddMinimumDistanceLowerBoundConstraint(0.001, influence_distance_offset=0.01)
+    ik.AddMinimumDistanceLowerBoundConstraint(
+        collision_dist, influence_distance_offset=0.01
+    )
 
     if mode == "finger_priority":
         # Constrain x axis rotation, leaving other axes free to rotate in a plane:

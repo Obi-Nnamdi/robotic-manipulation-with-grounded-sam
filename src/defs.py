@@ -131,6 +131,9 @@ class ConstantsConfigInfo:
         gripper_close: Closed joint value for gripper.
         place_z_offset: How far (in meters) we put our gripper above the identified place location's bounding box.
         grasp_samples: Increase to get more (potentially better) antipodal grasp samples. 1000 samples isn't too bad for performance.
+        grasp_prepick_dist: Distance from the grasp position to its prepick pose. Default value is usually fine. Increase if you're trying to pick up a very large object.
+        grasp_prepick_ik_collision_dist: Distance (meters) used to enforce valid collision-free poses when searching for a prepick configuration from our grasp.
+        place_planning_convex_hull_scale: Scale of the target object convex hull used for planning the prepick -> place trajectory. Larger values cause the robot to avoid things with a larger clearance while picking up the target object, but too large would cause it to think it's constantly in collision.
         grasp_iris_region_epsilon: Value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
         grasp_iris_region_max_iters: Number of iterations for generating grasp IRIS region.
         pick_home_iris_region_epsilon: epsilon for our initial iiwa configuration IRIS region when picking
@@ -174,6 +177,7 @@ class ConstantsConfigInfo:
     grasp_ik_pos_tol: Number = field(default=0)
     grasp_prepick_dist: Number = field(default=0.17)
     place_planning_convex_hull_scale: Number = field(default=1.2)
+    grasp_prepick_ik_collision_dist: Number = field(default=0.001)
 
     pick_home_iris_region_epsilon: float = field(default=0.02)
     pick_home_iris_region_max_iters: int = field(default=10)
@@ -240,6 +244,7 @@ class GlobalConstants:
     gripper_open: float = field(init=False)
     grasp_ik_pos_tol: Number = field(init=False)
     grasp_prepick_dist: Number = field(init=False)
+    grasp_prepick_ik_collision_dist: Number = field(init=False)
 
     # NOTE: Exists only because there is a possibility for functions depending on this to
     # run without constants ever being defined. In that case, it might be best for the functions

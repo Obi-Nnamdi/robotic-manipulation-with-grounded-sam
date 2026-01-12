@@ -36,8 +36,10 @@ def sample_colinear_points(
     Note that the returned points will be expressed in the object frame.
     """
     candidates = []
-
     # sample `n_sample_points` from the surface of the mesh
+    # seed again for good measure, I think there's a slight bug that occurs where
+    # the seed doesn't fully determine everything because I quit out of the program partway through
+    np.random.seed(seed)
     samples, face_indices = trimesh.sample.sample_surface(  # type: ignore
         mesh, n_sample_points, seed=seed
     )
@@ -139,6 +141,7 @@ def check_collision_free(
     plant: MultibodyPlant,
     q_initial: np.ndarray,
     plant_context: Context,
+    collision_dist=0.001,
     max_iters=50,
     mode: Literal["finger_priority", "gripper_priority"] = "finger_priority",
 ) -> tuple[bool, np.ndarray | None]:
@@ -159,6 +162,7 @@ def check_collision_free(
         X_WG,
         gripper_frame,
         q_initial,
+        collision_dist=collision_dist,
         theta_bound=0.01 * np.pi,
         pos_tol=GlobalConstants().grasp_ik_pos_tol,
         max_iters=max_iters,  # Limit max iters to solve quickly
@@ -258,16 +262,18 @@ def get_filtered_grasps(
             X_WGactual = gripper_frame.CalcPoseInWorld(plant_context)
             plant.SetPositions(plant_context, q_initial)  # Reset positions
 
+            # TODO: Better way to check prepick collision status? Might be nice to use a
+            # CollisionChecker and its CalcRobotClearance() method with some smart things added to it
             prepick_collision_free_status, prepick_ik_result = check_collision_free(
                 compute_prepick_pose(X_WGactual),
                 plant,
                 grasp_ik_result,
                 plant_context,
+                collision_dist=GlobalConstants().grasp_prepick_ik_collision_dist,
                 mode="finger_priority",
             )
 
             # TODO: Adjust gripper code to account for offsets in finger location based on x-axis rotation
-
             if not prepick_collision_free_status:
                 prepick_collision_counter += 1
                 continue
