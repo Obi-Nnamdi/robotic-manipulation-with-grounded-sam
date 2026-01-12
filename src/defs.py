@@ -126,6 +126,7 @@ class ConstantsConfigInfo:
         initial_meshcat_debug: If True, the script freezes at the start and prints debug information about Meshcat. Do NOT use with a log file (i.e. verbose=True) unless you want it to be gigantic.
         pause_script_between_commands: If True, the script freezes in between commands and you click a meshcat button to resume.
         flush_meshcat_between_commands: Allow meshcat to "catch up" between commands (good when watching script progress on a browser)
+        add_unmasked_point_clouds_to_meshcat: Add full point clouds for all clouds to initial meshcat scene.
         gripper_open: Open joint value for gripper.
         gripper_close: Closed joint value for gripper.
         place_z_offset: How far (in meters) we put our gripper above the identified place location's bounding box.
@@ -163,6 +164,7 @@ class ConstantsConfigInfo:
     initial_meshcat_debug: bool = field(default=False)
     pause_script_between_commands: bool = field(default=False)
     flush_meshcat_between_commands: bool = field(default=True)
+    add_unmasked_point_clouds_to_meshcat: bool = field(default=False)
 
     gripper_open: Number = field(default=0.107)
     gripper_close: Number = field(default=0)

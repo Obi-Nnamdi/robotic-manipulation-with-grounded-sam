@@ -22,14 +22,17 @@ from motion_planning import create_collision_checker_from_station
 
 logger = logging.getLogger(__name__)
 
-def create_main_scene(meshcat: Meshcat) -> SceneInfo:
+
+def create_main_scene(meshcat: Meshcat, config: ConstantsConfigInfo) -> SceneInfo:
     """
     This is our main source of truth throughout our command execution.
     Also force publishes our context to meshcat.
     """
     logger.info("Creating Standard Living Room Scene")
 
-    builder, station = create_living_room_scene(meshcat, add_point_clouds=True)
+    builder, station = create_living_room_scene(
+        meshcat, add_point_clouds=config.add_unmasked_point_clouds_to_meshcat
+    )
     diagram = builder.Build()
 
     logger.debug("Publishing Living Room Scene to Meshcat")

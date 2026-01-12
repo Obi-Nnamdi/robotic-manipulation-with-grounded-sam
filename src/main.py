@@ -42,6 +42,7 @@ from helpers import (
     suspend_meshcat,
     get_file_safe_command_string,
     print_meshcat_camera_position,
+    create_position_sliders_for_query_objects,
 )
 
 
@@ -124,9 +125,15 @@ if not os.path.exists("./media"):
 
 
 # ### Creating Living Room and Publishing Context
-main_scene = create_main_scene(meshcat)
+main_scene = create_main_scene(meshcat, config)
 if config.initial_meshcat_debug:
-    suspend_meshcat(meshcat, "Quit Meshcat Debug", print_meshcat_camera_position)
+    suspend_meshcat(meshcat, "Quit Meshcat Camera Debug", print_meshcat_camera_position)
+    suspend_meshcat(
+        meshcat,
+        "Quit Query Object Debug",
+        create_position_sliders_for_query_objects(meshcat, config),
+    )
+    report_on_query_objects(main_scene, config.query_objects)
 
 # Set up Perception Model
 grounded_sam_context = setup_grounded_sam(config)

@@ -47,7 +47,7 @@ from typing import Literal, TypeVar, Callable
 # Implement logging
 import logging
 
-from defs import GlobalConstants, PickPlaceCommandType, SceneInfo
+from defs import ConstantsConfigInfo, GlobalConstants, PickPlaceCommandType, SceneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -770,6 +770,31 @@ def print_meshcat_camera_position(meshcat: Meshcat):
             "Meshcat Camera Transform:%s", pretty_print_transform(meshcat_cam_transform)
         )
         logger.info("============")
+
+
+def create_position_sliders_for_query_objects(
+    meshcat: Meshcat, config: ConstantsConfigInfo
+) -> Callable[[Meshcat], None]:
+    meshcat.AddSlider("dx", -1, 1, 0.01, 0)
+    meshcat.AddSlider("dy", -1, 1, 0.01, 0)
+    meshcat.AddSlider("dz", -1, 1, 0.01, 0)
+
+    def _update_query_objs(query_objs: list[str]):
+        def _update_meshcat(meshcat_viz: Meshcat):
+            dx, dy, dz = (
+                meshcat.GetSliderValue("dx"),
+                meshcat.GetSliderValue("dy"),
+                meshcat.GetSliderValue("dz"),
+            )
+            X_ParentObj = RigidTransform([dx, dy, dz])  # type: ignore
+            for obj_name in query_objs:
+                meshcat.SetTransform(f"illustration/{obj_name}", X_ParentObj)
+
+            meshcat.Flush()
+
+        return _update_meshcat
+
+    return _update_query_objs(config.query_objects)
 
 
 def get_all_camera_names(station: RobotDiagram) -> list[str]:
