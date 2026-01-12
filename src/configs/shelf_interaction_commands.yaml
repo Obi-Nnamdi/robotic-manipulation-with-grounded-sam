@@ -11,6 +11,9 @@ constants:
   grasp_prepick_dist: 0.20
   prepick_time: 1
 
+  
+  pick_obj_reconciliation_min_neighbors: 3 # More agressive outlier pruning
+
   # Very important, forces the grasp prepicks to be more normal when dealing with shelves
   grasp_prepick_ik_collision_dist: 0.04
   

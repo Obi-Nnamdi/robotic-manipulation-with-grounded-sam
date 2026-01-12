@@ -6,6 +6,7 @@ from pydrake.all import (
 from scipy.spatial import KDTree
 from scipy.sparse import csgraph
 
+from defs import ConstantsConfigInfo
 from helpers import convert_drake_pc_to_trimesh_pc, convert_trimesh_pc_to_drake_pc
 
 
@@ -185,6 +186,7 @@ def reconcile_point_clouds(
 
 def get_pick_obj_point_cloud(
     cam_point_clouds_pick_obj: dict[str, PointCloud],
+    config: ConstantsConfigInfo,
     voxel_size=0.005,
     aggressive_filter_thresh=0.004,
 ) -> PointCloud:
@@ -198,7 +200,9 @@ def get_pick_obj_point_cloud(
     }
     # Initial outlier pruning
     trimmed_pcs = [
-        prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
+        prune_outliers_from_pc_with_KDTree(
+            pc, radius=0.01, min_neighbors=config.pick_obj_reconciliation_min_neighbors
+        )
         for pc in downsampled_pcs.values()
     ]
     # Reconcile point clouds
@@ -222,7 +226,9 @@ def get_pick_obj_point_cloud(
     # Further outlier pruning
     down_sampled_pcd = merged_pcd.VoxelizedDownSample(voxel_size=voxel_size)
     down_sampled_pcd = prune_outliers_from_pc_with_KDTree(
-        down_sampled_pcd, radius=aggressive_filter_thresh, min_neighbors=2
+        down_sampled_pcd,
+        radius=aggressive_filter_thresh,
+        min_neighbors=config.pick_obj_reconciliation_min_neighbors,
     )
 
     return down_sampled_pcd
@@ -230,6 +236,7 @@ def get_pick_obj_point_cloud(
 
 def get_place_loc_point_cloud(
     cam_point_clouds_place: dict[str, PointCloud],
+    config: ConstantsConfigInfo,
     voxel_size=0.005,
     aggressive_filter_thresh=0.005,
 ):
@@ -239,7 +246,9 @@ def get_place_loc_point_cloud(
         for pc in cam_point_clouds_place.values()
     ]
     trimmed_place_pcs = [
-        prune_outliers_from_pc_with_KDTree(pc, radius=0.01, min_neighbors=2)
+        prune_outliers_from_pc_with_KDTree(
+            pc, radius=0.01, min_neighbors=config.place_loc_reconciliation_min_neighbors
+        )
         for pc in downsampled_place_pcs
     ]
 
@@ -266,7 +275,9 @@ def get_place_loc_point_cloud(
     # Maybe reduce processing?
     down_sampled_pcd_place = merged_pcd_place.VoxelizedDownSample(voxel_size=voxel_size)
     down_sampled_pcd_place = prune_outliers_from_pc_with_KDTree(
-        down_sampled_pcd_place, radius=aggressive_filter_thresh, min_neighbors=2
+        down_sampled_pcd_place,
+        radius=aggressive_filter_thresh,
+        min_neighbors=config.place_loc_reconciliation_min_neighbors,
     )
 
     return down_sampled_pcd_place

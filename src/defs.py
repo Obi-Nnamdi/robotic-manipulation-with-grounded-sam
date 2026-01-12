@@ -136,6 +136,8 @@ class ConstantsConfigInfo:
         grasp_prepick_ik_collision_dist: Distance (meters) used to enforce valid collision-free poses when searching for a prepick configuration from our grasp.
         place_planning_convex_hull_scale: Scale of the target object convex hull used for planning the prepick -> place trajectory. Larger values cause the robot to avoid things with a larger clearance while picking up the target object, but too large would cause it to think it's constantly in collision.
         grasp_iris_region_epsilon: Value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
+        pick_obj_reconciliation_min_neighbors: Filter threshold when pruning outliers from point cloud for the pick object. Increase to remove more points.
+        place_loc_reconciliation_min_neighbors: Filter threshold when pruning outliers from point cloud for the place location. Increase to remove more points.
         grasp_iris_region_max_iters: Number of iterations for generating grasp IRIS region.
         pick_home_iris_region_epsilon: epsilon for our initial iiwa configuration IRIS region when picking
         pick_home_iris_region_max_iters: Max number of iterations for generating pick_home region.
@@ -217,6 +219,10 @@ class ConstantsConfigInfo:
     grounding_model_size: str = field(default="tiny")  # or "base"
     sam_model_size: str = field(default="tiny")  # or "base"
     torch_device: str = field(default="cpu")  # or "base"
+
+    # Reconciliation config
+    pick_obj_reconciliation_min_neighbors: int = field(default=2)
+    place_loc_reconciliation_min_neighbors: int = field(default=2)
 
     # TODO: "Resume_From" positions/velocities property to break up simulations?
     # TODO: Set cameras we're using?

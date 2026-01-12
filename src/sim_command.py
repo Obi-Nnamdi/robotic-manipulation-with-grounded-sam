@@ -315,7 +315,7 @@ def execute_and_simulate_command(
     )
     logger.debug("Target Object Camera Point Clouds: %s", cam_point_clouds_pick_obj)
 
-    model_point_cloud = get_pick_obj_point_cloud(cam_point_clouds_pick_obj)
+    model_point_cloud = get_pick_obj_point_cloud(cam_point_clouds_pick_obj, config)
     visualize_pick_point_clouds(meshcat, cam_point_clouds_pick_obj, model_point_cloud)
 
     # ## Trimesh Sampling of Points to find Antipodal Grasps
@@ -378,7 +378,7 @@ def execute_and_simulate_command(
 
     logger.debug("Place Location Point Clouds:", cam_point_clouds_place)
 
-    place_loc_pc = get_place_loc_point_cloud(cam_point_clouds_place)
+    place_loc_pc = get_place_loc_point_cloud(cam_point_clouds_place, config)
     visualize_place_point_clouds(meshcat, cam_point_clouds_place, place_loc_pc)
 
     place_loc_bounding_box = get_bbox_from_drake_pc(place_loc_pc)
