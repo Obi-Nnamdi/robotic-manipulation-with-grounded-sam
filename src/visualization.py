@@ -5,6 +5,7 @@ from manipulation.meshcat_utils import AddMeshcatTriad, PublishPositionTrajector
 
 from helpers import SetStationConfiguration, get_gripper_frame_from_plant, random_RGBA
 from defs import SceneInfo
+import time
 
 logger = logging.getLogger(__name__)
 
