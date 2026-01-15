@@ -8,3 +8,6 @@ src/5_plan_place_initials.ipynb
 # Assets that aren't used / are constantly regenerated
 src/assets/N_big_model
 src/assets/centered_model_convex_hull*
+
+# Dev files.
+src/.vscode/launch.json
