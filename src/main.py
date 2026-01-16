@@ -65,6 +65,7 @@ with open(args.command_file) as f:
 
 # Use direct dictionary destructuring to import constants. Relies on yaml and dataclass fields matching exactly.
 config = ConstantsConfigInfo(**config_data["constants"])
+overrides = config_data.get("overrides", {})
 
 # Define our global constants based on our config.
 global_constants = GlobalConstants.define_constants(**dataclasses.asdict(config))
@@ -148,9 +149,19 @@ for i, command in enumerate(pick_place_commands):
         config._path_verbose_output_save_dir
         / f"command_{i}_{get_file_safe_command_string(command)}"
     )
+
+    # Get the overrides for the command (if any)
+    command_overrides = overrides.get(f"command_{i+1}", {})
+    logger.info("Command Overrides: %s", command_overrides)
+
     command_subconfig = dataclasses.replace(
-        config, verbose_output_save_dir=str(output_folder)
+        config, verbose_output_save_dir=str(output_folder), **command_overrides
     )
+    GlobalConstants.reset()
+    GlobalConstants.define_constants(**dataclasses.asdict(command_subconfig))
+
+    logger.info("Globals: %s", GlobalConstants())
+
     if command_subconfig.verbose:
         os.makedirs(command_subconfig._path_verbose_output_save_dir, exist_ok=True)
         logger.info(

@@ -184,6 +184,7 @@ class ConstantsConfigInfo:
     grasp_ik_pos_tol: Number = field(default=0)
     grasp_prepick_ik_pos_tol: Number = field(default=0)
     grasp_prepick_dist: Number = field(default=0.17)
+    grasp_prepick_iters: int = field(default=50)
     grasp_sample_seed: int = field(default=10)
 
     place_planning_convex_hull_scale: Number = field(default=1.2)
@@ -260,6 +261,7 @@ class GlobalConstants:
     grasp_prepick_ik_pos_tol: Number = field(init=False)
     grasp_prepick_dist: Number = field(init=False)
     grasp_prepick_ik_collision_dist: Number = field(init=False)
+    grasp_prepick_iters: int = field(init=False)
 
     # NOTE: Exists only because there is a possibility for functions depending on this to
     # run without constants ever being defined. In that case, it might be best for the functions
@@ -298,6 +300,11 @@ class GlobalConstants:
             raise ValueError("Wrong Types.")
 
         return instance
+
+    @staticmethod
+    def reset():
+        del GlobalConstants._instance
+        GlobalConstants._instance = None
 
     # Functionality for creating a single instance that is then shared continually.
     def __new__(cls, **kwargs):

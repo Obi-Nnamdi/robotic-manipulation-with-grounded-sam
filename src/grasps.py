@@ -222,6 +222,7 @@ def get_filtered_grasps(
     candidate_grasp_counter = 0
     collision_counter = 0
     prepick_collision_counter = 0
+    grasp_to_prepick_feasibility_counter = 0
 
     filtered_candidates = []
     saved_candidates = []  # Extra debug variable
@@ -310,6 +311,7 @@ def get_filtered_grasps(
             ignore_collision_for(
                 grasp_ik_result, collision_checker, model_name="gripper"
             )
+            assert collision_checker.CheckConfigCollisionFree(grasp_ik_result)
 
             # Now solve for our pre-pick pose with our updated collision checker so that it remains collision-free.
 
@@ -326,6 +328,7 @@ def get_filtered_grasps(
                 collision_checker.plant(),
                 grasp_ik_result,
                 collision_checker.plant_context(),
+                max_iters=GlobalConstants().grasp_prepick_iters,
                 collision_dist=GlobalConstants().grasp_prepick_ik_collision_dist,
                 repel_point=p_WCentroid,
                 pos_tol=GlobalConstants().grasp_prepick_ik_pos_tol,
@@ -341,7 +344,7 @@ def get_filtered_grasps(
             if not collision_checker.CheckEdgeCollisionFree(
                 grasp_ik_result, prepick_ik_result
             ):
-                prepick_collision_counter += 1
+                grasp_to_prepick_feasibility_counter += 1
                 continue
 
             if plot_output:
@@ -379,6 +382,7 @@ def get_filtered_grasps(
     log(f"{candidate_grasp_counter = }")
     log(f"{collision_counter = }")
     log(f"{prepick_collision_counter = }")
+    log(f"{grasp_to_prepick_feasibility_counter = }")
     log(f"Found {len(filtered_candidates)} possible grasps.")
 
     # Clean up our collision checker before returning.
