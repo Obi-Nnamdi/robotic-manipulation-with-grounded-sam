@@ -369,8 +369,9 @@ def execute_and_simulate_command(
     # Solve for the transform needed to get object into gripper space, do transform, then convert back
     X_ObjPrepick = X_WGsampled @ X_GraspPrepick @ X_WGsampled.inverse()
     meshcat.SetTransform("prepick/prepick_convex_hull", X_ObjPrepick)
-    meshcat.Flush()
-    suspend_meshcat(meshcat, "Continue")
+    if config.pause_script_within_commands:
+        meshcat.Flush()
+        suspend_meshcat(meshcat, "Continue to find Place Location")
 
     # Run Perception Model to find Place location
     # Reset robot configuration
@@ -536,8 +537,11 @@ def execute_and_simulate_command(
         q_grasp,
     )
 
-    # We should be ignoring the collision the convex hull has with the object it was generated from.
-    ignore_collision_for(q_grasp, place_scene_collision_checker)
+    # TODO: For now, this optimization only makes sense if we can guarantee the convex hull will only overlap with one object.
+    # (Thus why making it bigger makes things weird.)
+    if config.place_planning_convex_hull_scale <= 1:
+        # We should be ignoring the collision the convex hull has with the object it was generated from.
+        ignore_collision_for(q_grasp, place_scene_collision_checker)
 
     place_iris_regions = generate_prepick_to_place_iris_regions(
         iiwa_q_initial,
@@ -565,8 +569,10 @@ def execute_and_simulate_command(
         velocity_limit_factor=config.place_velocity_limit_factor,
     )
 
-    meshcat.Flush()
-    suspend_meshcat(meshcat, "Continue simulation")
+    if config.pause_script_within_commands:
+        meshcat.Flush()
+        suspend_meshcat(meshcat, "Continue to simulation")
+
     wsg_place_traj = create_wsg_companion_traj(q_place_traj, config.gripper_close)
 
     # # Putting Everything together and Final Sim

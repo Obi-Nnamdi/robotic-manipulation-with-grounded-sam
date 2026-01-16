@@ -170,6 +170,7 @@ class ConstantsConfigInfo:
 
     initial_meshcat_debug: bool = field(default=False)
     pause_script_between_commands: bool = field(default=False)
+    pause_script_within_commands: bool = field(default=False)
     flush_meshcat_between_commands: bool = field(default=True)
     add_unmasked_point_clouds_to_meshcat: bool = field(default=False)
 

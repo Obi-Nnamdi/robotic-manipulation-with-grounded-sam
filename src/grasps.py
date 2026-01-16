@@ -4,6 +4,7 @@ from pydrake.all import (
     MultibodyPlant,
     Context,
     CollisionChecker,
+    InverseKinematics,
 )
 import trimesh
 from matplotlib import pyplot as plt
@@ -16,7 +17,7 @@ from helpers import (
     convert_trimesh_to_drake_mesh,
     ignore_collision_for,
 )
-from typing import Tuple, List, Literal
+from typing import Callable, Tuple, List, Literal
 import logging
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,7 @@ def check_collision_free(
     max_iters=50,
     repel_point: np.ndarray | None = None,
     mode: Literal["finger_priority", "gripper_priority"] = "finger_priority",
+    ik_modification_function: Callable[[InverseKinematics], None] | None = None,
 ) -> tuple[bool, np.ndarray | None]:
     """
     Checks if it is possible to form an IK configuration with the gripper pose that doesn't collide with the world.
@@ -177,6 +179,7 @@ def check_collision_free(
         verbose=False,
         repel_point=repel_point,
         mode=mode,
+        ik_modification_function=ik_modification_function,
     )
 
     # Check our IK result and see if we could do it.

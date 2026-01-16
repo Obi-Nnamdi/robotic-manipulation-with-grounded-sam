@@ -50,6 +50,8 @@ from pydrake.planning import GcsTrajectoryOptimization
 
 import logging
 
+from typing import Callable
+
 from defs import ConstantsConfigInfo, SceneInfo
 from visualization import AnimateIris, visualize_position_trajectory
 
@@ -71,6 +73,7 @@ def solve_IK(
     verbose: bool = False,
     repel_point: np.ndarray | None = None,
     mode: Literal["finger_priority", "gripper_priority"] = "finger_priority",
+    ik_modification_function: Callable[[InverseKinematics], None] | None = None,
 ) -> np.ndarray | None:
     """
     Version of IK for GCS.
@@ -139,6 +142,9 @@ def solve_IK(
         ik.AddPositionCost(
             ee_frame, [0, 0, 0], plant.world_frame(), repel_point, cost_mat  # type: ignore
         )
+
+    if ik_modification_function is not None:
+        ik_modification_function(ik)
 
     # get the joint space variables
     q_vars = ik.q()[:7]
