@@ -1,6 +1,7 @@
 import matplotlib.pyplot as plt
 from PIL import Image
 from pydrake.all import (
+    CollisionChecker,
     DiagramBuilder,
     ImageRgba8U,
     MeshcatAnimation,
@@ -21,6 +22,9 @@ from pydrake.all import (
     HPolyhedron,
     Rgba,
     RollPitchYaw,
+    MemoryFile,
+    InMemoryMesh,
+    Mesh,
 )
 
 from manipulation.station import (
@@ -259,6 +263,21 @@ def convert_trimesh_pc_to_drake_pc(trimesh_pc: trimesh.PointCloud) -> PointCloud
     drake_pc = PointCloud(new_size=trimesh_pc.shape[0])
     drake_pc.mutable_xyzs()[:] = trimesh_pc.vertices.T
     return drake_pc
+
+
+def convert_trimesh_to_memory_file(
+    mesh: trimesh.Trimesh, name="converted_trimesh"
+) -> MemoryFile:
+    obj_file_contents = trimesh.exchange.obj.export_obj(mesh, include_normals=True)  # type: ignore
+    assert isinstance(obj_file_contents, str)
+    return MemoryFile(obj_file_contents, ".obj", name)
+
+
+def convert_trimesh_to_drake_mesh(
+    mesh: trimesh.Trimesh, name="converted_trimesh"
+) -> Mesh:
+    mesh_data = InMemoryMesh(mesh_file=convert_trimesh_to_memory_file(mesh, name))
+    return Mesh(mesh_data)
 
 
 def SetStationConfiguration(
@@ -815,3 +834,41 @@ def get_all_camera_names(station: RobotDiagram) -> list[str]:
     logger.debug(f"Camera Names: {sorted(list(camera_names))}")
 
     return sorted(list(camera_names))
+
+
+def ignore_collision_for(
+    q_grasp: np.ndarray,
+    collision_checker: CollisionChecker,
+    model_name: Literal[
+        "centered_model_convex_hull", "gripper"
+    ] = "centered_model_convex_hull",
+    enable_logging: bool = False,
+):
+    logger.disabled = not enable_logging
+    """
+    Modifies a collision checker so that it ignores the collision at the specified q configuration.
+    """
+    # Look for the collision with the robot's initial configuration (small influence distance) and ignore it
+    clearance = collision_checker.CalcRobotClearance(q_grasp, 0)
+    logger.info(f"Colliding Robot Ids: {clearance.robot_indices()}")
+    logger.info(f"Colliding Object Ids: {clearance.other_indices()}")
+
+    assert (
+        len(clearance.robot_indices()) == 1
+    )  # Only one collision (TODO: Replace with a more comprehensive check that all collisions belong to free-body objects?)
+    # The collision should come from the convex hull (not the iiwa body).
+    assert (
+        collision_checker.model()
+        .plant()
+        .get_body(clearance.robot_indices()[0])
+        .scoped_name()
+        .get_namespace()
+        == model_name
+    )
+    # Filter the collision so that we can now plan through that region.
+    for robot_id, other_id in zip(clearance.robot_indices(), clearance.other_indices()):
+        collision_checker.SetCollisionFilteredBetween(robot_id, other_id, True)
+
+    # We should now be collision-free.
+    assert collision_checker.CheckConfigCollisionFree(q_grasp)
+    logger.disabled = False

@@ -3,13 +3,19 @@ from pydrake.all import (
     RotationMatrix,
     MultibodyPlant,
     Context,
+    CollisionChecker,
 )
 import trimesh
 from matplotlib import pyplot as plt
 import numpy as np
 from defs import GlobalConstants
 from motion_planning import solve_IK
-from helpers import get_gripper_frame_from_plant, plot_n_by_3_mat
+from helpers import (
+    get_gripper_frame_from_plant,
+    plot_n_by_3_mat,
+    convert_trimesh_to_drake_mesh,
+    ignore_collision_for,
+)
 from typing import Tuple, List, Literal
 import logging
 
@@ -191,10 +197,9 @@ def get_filtered_grasps(
     max_pt_dist: float,
     min_pt_dist: float,
     X_WO: RigidTransform,
-    plant: MultibodyPlant,
+    collision_checker: CollisionChecker,
     q_initial: np.ndarray,
     original_mesh: trimesh.Trimesh,
-    plant_context: Context,
     plot_output: bool = False,
     log_level=logging.INFO,
 ) -> List[AntipodeSelectionType]:
@@ -206,6 +211,10 @@ def get_filtered_grasps(
     (3) Collision:
     """
     log = lambda x: logger.log(log_level, x)
+    drake_mesh = convert_trimesh_to_drake_mesh(original_mesh)
+    gripper_frame = get_gripper_frame_from_plant(collision_checker.plant())
+    gripper_body = gripper_frame.body()
+
     log(f"Number of Grasp Candidates: {len(candidate_list)}")
 
     non_antipodal_counter = 0
@@ -239,6 +248,8 @@ def get_filtered_grasps(
         # TODO: Make more efficient? Takes around 2.8 seconds for 500 iters of the main function.
         x_rot_candidates = [0, np.pi / 2, -np.pi / 2]
         for x_rotation in x_rot_candidates:
+            # Clean up collision checker to remove our added shape and collision filter.
+            cleanup_collision_checker(collision_checker)
             # compute the grasp corresponding to the candidate list
             # if the grasp computation fails (returns None), then `continue` to the next candidate
             candidate_grasp = compute_grasp_from_points(
@@ -252,9 +263,9 @@ def get_filtered_grasps(
             X_WG = X_WO @ candidate_grasp
             collision_free_status, grasp_ik_result = check_collision_free(
                 X_WG,
-                plant,
+                collision_checker.plant(),
                 q_initial,
-                plant_context,
+                collision_checker.plant_context(),
                 mode="finger_priority",
                 pos_tol=GlobalConstants().grasp_ik_pos_tol,
             )
@@ -266,13 +277,45 @@ def get_filtered_grasps(
             assert grasp_ik_result is not None
 
             # Get the actual solved for X_WG after IK adjustments
-            plant.SetPositions(plant_context, grasp_ik_result)
-            gripper_frame = get_gripper_frame_from_plant(plant)
-            X_WGactual = gripper_frame.CalcPoseInWorld(plant_context)
-            plant.SetPositions(plant_context, q_initial)  # Reset positions
+            collision_checker.plant().SetPositions(
+                collision_checker.plant_context(), grasp_ik_result
+            )
+            X_WGactual = gripper_frame.CalcPoseInWorld(
+                collision_checker.plant_context()
+            )
+            collision_checker.plant().SetPositions(
+                collision_checker.plant_context(), q_initial
+            )  # Reset positions
+
+            # Add our convex hull to our gripper such that it maintains its current world position
+            # at the gripper's solved grasp pose, and is still parented to it. Math reasoning is shown below:
+            # X_WG @ X_GO = X_WO <-- X_GO is what we set, X_WG changes.
+            # X_WO is given
+            # X_GO = X_GW @ X_WO
+
+            # X_WO @ X_OG = X_WG
+            # X_OW @ X_WO @ X_OG = X_OW @ X_WG
+            # X_OG = X_OW @ X_WG
+            # X_GO = (X_OW @ X_WG)^(-1)
+
+            X_GO = X_WGactual.InvertAndCompose(X_WO)
+            collision_checker.AddCollisionShapeToBody(
+                "custom_shapes",
+                gripper_body,
+                drake_mesh,
+                X_GO,
+            )
+
+            # We've now picked our object up, so we can now ignore the collision b/t the convex hull and original mesh
+            ignore_collision_for(
+                grasp_ik_result, collision_checker, model_name="gripper"
+            )
+
+            # Now solve for our pre-pick pose with our updated collision checker so that it remains collision-free.
 
             # TODO: Better way to check prepick collision status? Might be nice to use a
             # CollisionChecker and its CalcRobotClearance() method with some smart things added to it
+            # Could take an existing basic one and use AddCollisionShapeToBody() with the object and add its collision status as constraint
 
             # When making grasps try and get the gripper body away from the mesh centroid.
             # This is done to try and make prepicks more reasonable as possible (i.e. don't want a prepick pulling an object in a weird direction)
@@ -280,9 +323,9 @@ def get_filtered_grasps(
             p_WCentroid = X_WO @ p_OCentroid
             prepick_collision_free_status, prepick_ik_result = check_collision_free(
                 compute_prepick_pose(X_WGactual),
-                plant,
+                collision_checker.plant(),
                 grasp_ik_result,
-                plant_context,
+                collision_checker.plant_context(),
                 collision_dist=GlobalConstants().grasp_prepick_ik_collision_dist,
                 repel_point=p_WCentroid,
                 pos_tol=GlobalConstants().grasp_prepick_ik_pos_tol,
@@ -291,6 +334,13 @@ def get_filtered_grasps(
 
             # TODO: Adjust gripper code to account for offsets in finger location based on x-axis rotation
             if not prepick_collision_free_status:
+                prepick_collision_counter += 1
+                continue
+
+            assert prepick_ik_result is not None
+            if not collision_checker.CheckEdgeCollisionFree(
+                grasp_ik_result, prepick_ik_result
+            ):
                 prepick_collision_counter += 1
                 continue
 
@@ -331,15 +381,24 @@ def get_filtered_grasps(
     log(f"{prepick_collision_counter = }")
     log(f"Found {len(filtered_candidates)} possible grasps.")
 
+    # Clean up our collision checker before returning.
+    cleanup_collision_checker(collision_checker)
+
     return filtered_candidates
+
+
+def cleanup_collision_checker(collision_checker):
+    collision_checker.RemoveAllAddedCollisionShapes()
+    collision_checker.SetCollisionFilterMatrix(
+        collision_checker.GetNominalFilteredCollisionMatrix()
+    )
 
 
 def sample_grasp(
     mesh: trimesh.Trimesh,
     X_WO: RigidTransform,
-    plant: MultibodyPlant,
     q_initial: np.ndarray,
-    plant_context: Context,
+    collision_checker: CollisionChecker,
     n_sample_pts: int = 500,
     seed: int | None = None,
     plot_output: bool = False,
@@ -371,10 +430,9 @@ def sample_grasp(
         max_pt_dist=0.08,
         min_pt_dist=0.005,
         X_WO=X_WO,
-        plant=plant,
+        collision_checker=collision_checker,
         q_initial=q_initial,
         original_mesh=mesh,
-        plant_context=plant_context,
         plot_output=plot_output,
     )
 

@@ -323,7 +323,7 @@ def create_default_iris_option_template(
 
 
 def create_default_common_iris_options_template(
-    containment_point: np.ndarray | None = None,
+    containment_point: np.ndarray | list[np.ndarray] | None = None,
     iter_limit=3,
     seed=1235,
     delta: float = 5e-2,
@@ -342,9 +342,13 @@ def create_default_common_iris_options_template(
     common_options.delta = delta
     common_options.epsilon = epsilon
     if containment_point is not None:
-        common_options.containment_points = containment_point.reshape(
-            -1, 1
-        )  # pyright: ignore[reportAttributeAccessIssue]
+        if isinstance(containment_point, list):
+            containment_pts = [point.reshape(-1, 1) for point in containment_point]
+            common_options.containment_points = np.hstack(containment_pts)  # type: ignore
+        else:
+            common_options.containment_points = containment_point.reshape(
+                -1, 1
+            )  # pyright: ignore[reportAttributeAccessIssue]
 
     return common_options
 
@@ -736,13 +740,12 @@ def generate_start_to_pick_iris_regions(
     if generate_prepick_region:
         logger.info("Running Prepick Region IRIS")
         start_common_options = create_default_common_iris_options_template(
+            containment_point=q_prepick,
             cspace_margin=0.02,
+            delta=0.01,
             iter_limit=config.pick_prepick_iris_region_max_iters,
             epsilon=config.pick_prepick_iris_region_epsilon,
         )
-        # Enforce that the prepick region has both the grasp and prepick config in it.
-        containment_points = np.hstack([q_prepick.reshape(7, 1), q_grasp.reshape(7, 1)])
-        start_common_options.containment_points = containment_points  # type: ignore
 
         iris_regions["prepick_region"] = create_iris_np2_region(
             q_prepick, pick_scene_collision_checker, start_common_options
@@ -780,8 +783,12 @@ def generate_prepick_to_place_iris_regions(
     # Really fast, could play with parameters though.
     logger.info("Running Home (Prepick) Region IRIS")
     place_home_iris_options = create_default_common_iris_options_template(
-        containment_point=q_prepick, epsilon=config.place_iris_home_region_epsilon
+        containment_point=q_prepick,
+        epsilon=config.place_iris_home_region_epsilon,
+        delta=0.005,
+        cspace_margin=0.05,
     )
+    place_home_iris_options.termination_threshold = 1e-10
 
     # Use our prepick region from our pick_plant to generate our place_home_region
     try:
@@ -789,6 +796,7 @@ def generate_prepick_to_place_iris_regions(
             q_prepick,
             place_scene_collision_checker,
             place_home_iris_options,
+            starting_ellipsoid_radius=0.001,
             bounding_region=pick_iris_regions["prepick_region"],
         )
     except:
@@ -801,6 +809,119 @@ def generate_prepick_to_place_iris_regions(
         f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["prepick_region"])}"
     )
     logger.info(f"New Volume: {calc_ellipsoid_volume(place_home_region)}")
+
+    if running_as_notebook:
+        AnimateIris(
+            convex_hull_scene.diagram,
+            convex_hull_scene.context,
+            convex_hull_scene.plant,
+            place_home_region,
+            1.0,
+            meshcat,
+            running_as_notebook=running_as_notebook,
+        )
+
+    # ### Start Region (iiwa initial position)
+    # #### Iris-Zo with prior home region from free plant as a bound.
+
+    logger.info("Running Start Region IRIS")
+    place_start_iris_options = create_default_common_iris_options_template(
+        containment_point=q_initial,
+        delta=0.001,
+        epsilon=config.place_iris_start_region_epsilon,
+        cspace_margin=0.03,
+    )
+
+    # Use our actual home region (centered at q_nominal) from our pick_plant to generate our place_home_region
+    place_start_region = create_iris_zo_region(
+        q_initial,
+        place_scene_collision_checker,
+        place_start_iris_options,
+        bounding_region=pick_iris_regions["home_region"],
+    )
+
+    logger.info(
+        f"Old Volume: {calc_ellipsoid_volume(pick_iris_regions["home_region"])}",
+    )
+    logger.info(f"New Volume: {calc_ellipsoid_volume(place_start_region)}")
+
+    if running_as_notebook:
+        AnimateIris(
+            convex_hull_scene.diagram,
+            convex_hull_scene.context,
+            convex_hull_scene.plant,
+            place_start_region,
+            1.0,
+            meshcat,
+            running_as_notebook=running_as_notebook,
+        )
+
+    # ### Goal Region
+
+    logger.info("Running Goal Region IRIS")
+
+    # Create IRIS-NP-2 Region
+    # NOTE: Try and get away with as high as an eps as you can honestly
+    place_goal_iris_options = create_default_common_iris_options_template(
+        q_goal, epsilon=config.place_iris_goal_region_epsilon
+    )
+    place_goal_region = create_iris_np2_region(
+        q_goal, place_scene_collision_checker, place_goal_iris_options
+    )
+    logger.info(
+        "Goal Region Volume: %s",
+        calc_ellipsoid_volume(place_goal_region),
+    )
+
+    if running_as_notebook:
+        AnimateIris(
+            convex_hull_scene.diagram,
+            convex_hull_scene.context,
+            convex_hull_scene.plant,
+            place_goal_region,
+            1.0,
+            meshcat,
+            running_as_notebook=running_as_notebook,
+        )
+
+    # ## GCS Motion Planning
+
+    place_iris_regions = {
+        "home_region": place_home_region,
+        "start_region": place_start_region,
+        "goal_region": place_goal_region,
+    }
+
+    return place_iris_regions
+
+
+def generate_grasp_to_place_iris_regions(
+    q_initial: np.ndarray,
+    q_grasp: np.ndarray,
+    q_prepick: np.ndarray,
+    q_goal: np.ndarray,
+    pick_iris_regions: dict[str, HPolyhedron],
+    convex_hull_scene: SceneInfo,
+    place_scene_collision_checker: SceneGraphCollisionChecker,
+    config: ConstantsConfigInfo,
+    meshcat: Meshcat,
+) -> dict[str, HPolyhedron]:
+    # Generate Home Region using IRIS-Zo with a bound from pick_iris_regions.
+    # Really fast, could play with parameters though.
+    logger.info("Running Home (Grasp) Region IRIS")
+    place_home_iris_options = create_default_common_iris_options_template(
+        containment_point=[q_grasp, q_prepick],
+        epsilon=config.place_iris_home_region_epsilon,
+        cspace_margin=0.03,
+        delta=0.001,
+    )
+
+    # Create our own grasp region
+    place_home_region = create_iris_np2_region(
+        q_grasp, place_scene_collision_checker, place_home_iris_options
+    )
+
+    logger.info(f"Grasp Region Volume: {calc_ellipsoid_volume(place_home_region)}")
 
     if running_as_notebook:
         AnimateIris(

@@ -8,9 +8,13 @@ from helpers import (
     create_living_room_scene,
     get_all_camera_images,
     get_iiwa_model_instance_index,
+    ignore_collision_for,
     save_meshcat_html,
     suspend_meshcat,
     get_all_camera_names,
+    convert_trimesh_to_drake_mesh,
+    convert_trimesh_to_memory_file,
+    get_gripper_frame_from_plant,
 )
 from model import (
     GroundedSAMContext,
@@ -21,6 +25,7 @@ from model import (
 from motion_planning import (
     find_q_goal,
     gcs_trajopt_from_start_to_goal,
+    generate_grasp_to_place_iris_regions,
     generate_prepick_to_place_iris_regions,
     generate_start_to_pick_iris_regions,
 )
@@ -65,6 +70,7 @@ from pydrake.all import (
     Simulator,
     Trajectory,
     TrajectorySource,
+    RotationMatrix,
 )
 
 import time
@@ -327,6 +333,11 @@ def execute_and_simulate_command(
 
     # ### Create Welded Scene
     welded_scene = create_welded_scene(meshcat, main_scene)
+    # Create collision checker
+    pick_scene_collision_checker = get_pick_collision_checker(
+        main_scene.plant, main_scene.plant_context
+    )
+
     X_WObject = (
         RigidTransform()
     )  # Use the identity transform since the object is already in world space
@@ -335,15 +346,31 @@ def execute_and_simulate_command(
     X_WGsampled, _, q_grasp, q_prepick = sample_grasp(
         model_convex_hull,
         X_WObject,
-        welded_scene.plant,
         iiwa_q_initial,
-        welded_scene.plant_context,
+        pick_scene_collision_checker,
         config.grasp_samples,
         seed=config.grasp_sample_seed,
         plot_output=False,
     )
 
-    display_grasp_candidate(meshcat, X_WGsampled, q_grasp, main_scene)
+    # display_grasp_candidate(meshcat, X_WGsampled, q_grasp, main_scene)
+    display_grasp_candidate(meshcat, X_WGsampled, q_prepick, main_scene)
+    meshcat.SetObject(
+        "prepick/prepick_convex_hull", convert_trimesh_to_drake_mesh(model_convex_hull)
+    )
+    X_WGPrepick = get_gripper_frame_from_plant(main_scene.plant).CalcPoseInWorld(
+        main_scene.plant_context
+    )
+    X_GraspPrepick = X_WGsampled.InvertAndCompose(X_WGPrepick)
+    # X_WGrasp
+    # Need X_OG
+    # X_WGPrepick = X_WGrasp @ XGraspPrepick
+    # X_GraspW @ X_WGPrepick
+    # Solve for the transform needed to get object into gripper space, do transform, then convert back
+    X_ObjPrepick = X_WGsampled @ X_GraspPrepick @ X_WGsampled.inverse()
+    meshcat.SetTransform("prepick/prepick_convex_hull", X_ObjPrepick)
+    meshcat.Flush()
+    suspend_meshcat(meshcat, "Continue")
 
     # Run Perception Model to find Place location
     # Reset robot configuration
@@ -410,9 +437,6 @@ def execute_and_simulate_command(
     reset_plant_to_q_nominal(main_scene, config)
 
     # Run GCS Motion Planning to Grasp
-    pick_scene_collision_checker = get_pick_collision_checker(
-        main_scene.plant, main_scene.plant_context
-    )
 
     # ## Motion Planning between Initial to Grasp
     using_home_cache = use_iris_cache
@@ -512,6 +536,9 @@ def execute_and_simulate_command(
         q_grasp,
     )
 
+    # We should be ignoring the collision the convex hull has with the object it was generated from.
+    ignore_collision_for(q_grasp, place_scene_collision_checker)
+
     place_iris_regions = generate_prepick_to_place_iris_regions(
         iiwa_q_initial,
         q_prepick,
@@ -537,6 +564,9 @@ def execute_and_simulate_command(
         ),
         velocity_limit_factor=config.place_velocity_limit_factor,
     )
+
+    meshcat.Flush()
+    suspend_meshcat(meshcat, "Continue simulation")
     wsg_place_traj = create_wsg_companion_traj(q_place_traj, config.gripper_close)
 
     # # Putting Everything together and Final Sim
