@@ -1,21 +1,23 @@
 commands:
+  # - ["the tall sugar box.", "white box bin."]
   - ["red cracker box on top shelf.", "white box bin."]
-  # - ["sugar box on shelf.", "white box bin."]
 constants:
   scenario_filename: "scenarios/living_room_scene_shelf_manipulation.yaml"
   torch_device: "mps"
   grounding_model_size: "base"
   sam_model_size: "base_plus"
 
-  place_planning_convex_hull_scale: 1.2
+  place_planning_convex_hull_scale: 1.0
   grasp_prepick_dist: 0.20
   prepick_time: 1
 
-  
-  pick_obj_reconciliation_min_neighbors: 3 # More agressive outlier pruning
+
+  pick_obj_reconciliation_min_neighbors: 4 # More agressive outlier pruning
+  place_loc_reconciliation_min_neighbors: 4
 
   # Very important, forces the grasp prepicks to be more normal when dealing with shelves
   grasp_prepick_ik_collision_dist: 0.04
+  grasp_prepick_ik_pos_tol: 0.1
   
 
   verbose: True  # Requires a fair amount of hard drive space (~500 MB for 2 commands) if True. Saves meshcat pages, camera images, logs, etc.
@@ -35,16 +37,19 @@ constants:
   grasp_iris_region_epsilon: 0.001  # value used when generating IRIS regions for our grasp when picking object. Lower is more likely to be correct, but will take longer.
   grasp_iris_region_max_iters: 2
 
-  pick_prepick_iris_region_max_iters: 3
+  pick_prepick_iris_region_max_iters: 5
+  pick_prepick_iris_region_epsilon: 0.003
+  grasp_sample_seed: 10
+
 
   pick_iris_regions_save_path: "./media/iris_regions_to_grasp.yaml"
-  use_iris_cache_on_first_iter: True  # Uses the IRIS cache from other runs to speed up the first command of this one.
+  use_iris_cache_on_first_iter: False  # Uses the IRIS cache from other runs to speed up the first command of this one.
 
   pick_velocity_limit_factor: 0.4  # What proportion of the robot's total speed we're allowed to go when picking up our object
   # 0.2 is safer, but you can get away with .4 if you're trying to go quicker.
-  place_velocity_limit_factor: 0.4  # What proportion of the robot's total speed we're allowed to go when placing our object
+  place_velocity_limit_factor: 0.3  # What proportion of the robot's total speed we're allowed to go when placing our object
 
-  place_iris_home_region_epsilon: 0.01
+  place_iris_home_region_epsilon: 0.003
   place_iris_start_region_epsilon: 0.01
   place_iris_goal_region_epsilon: 0.01
 
@@ -53,3 +58,6 @@ constants:
   query_objects: []
     # - "gelatin_box2"
     # - "soup_can2"
+overrides:
+ - command_1:
+    pick_obj_reconciliation_min_neighbors: 3

@@ -115,7 +115,7 @@ directives:
     default_free_body_pose:
         base_link_sugar:
             translation: [0.1, 0.15, -0.035]
-            rotation: !Rpy { deg: [-90, 0, -90] }
+            rotation: !Rpy { deg: [-90, 0, -150] }
             # No welding necessary!
             base_frame: shelves::shelves_body
 
