@@ -376,12 +376,14 @@ def create_iris_np2_region(
     starting_ellipsoid_radius: float = 0.01,
     bounding_region: HPolyhedron | None = None,
     starting_ellipsoid: Hyperellipsoid | None = None,
+    sampling_strategy: Literal["greedy", "ray"] = "greedy",
 ) -> HPolyhedron:
     """
     resume_from takes precendence over starting_ellipsoid_radius.
     """
     options = IrisNp2Options()
     options.sampled_iris_options = common_iris_options
+    options.sampling_strategy = sampling_strategy
 
     if starting_ellipsoid is None:
         starting_ellipsoid = Hyperellipsoid.MakeHypersphere(
@@ -702,18 +704,16 @@ def generate_start_to_pick_iris_regions(
         pick_grasp_common_options = create_default_common_iris_options_template(
             containment_point=q_grasp,
             iter_limit=config.grasp_iris_region_max_iters,
-            delta=0.01,
+            delta=0.001,
             cspace_margin=0.03,
             epsilon=config.grasp_iris_region_epsilon,
         )
 
-        # Force q_grasp to be in there.
-        pick_grasp_common_options.sample_particles_in_parallel = (
-            True  # Actually helps a lot by being on idk why
-        )
-        pick_grasp_common_options.remove_all_collisions_possible = False
-        pick_grasp_common_options.max_separating_planes_per_iteration
+        # pick_grasp_common_options.sample_particles_in_parallel = (
+        #     True  # Actually helps a lot by being on idk why
+        # )
         pick_grasp_common_options.verbose = False
+        pick_grasp_common_options.termination_threshold = 1e-10
 
         # Can play around with increasing/decreasing tau, etc to try and increase runtime
         pick_grasp_common_options.tau = 0.6
@@ -726,6 +726,7 @@ def generate_start_to_pick_iris_regions(
             pick_scene_collision_checker,
             pick_grasp_common_options,
             starting_ellipsoid_radius=0.01,
+            sampling_strategy="greedy",
         )
         logger.info(
             "Grasp Region Volume: %s",
